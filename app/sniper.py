@@ -1,0 +1,115 @@
+"""Bộ đếm giờ chính xác + logic bắn burst.
+
+API-agnostic: `run()` nhận một callable `attempt` (async) do `booking.py` cung cấp. Sniper
+chỉ lo canh đúng giờ server và bắn burst; việc dựng request đặt sân nằm ở booking.py.
+
+`attempt(i)` -> AttemptResult(success: bool, message: str, retryable: bool)
+    - success=True  -> đã đặt được, dừng.
+    - success=False, retryable=True  -> slot bị chiếm / lỗi tạm, bắn tiếp.
+    - success=False, retryable=False -> lỗi cứng (token hỏng...), dừng.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Awaitable, Callable, Protocol
+
+from .config import SniperSettings
+from .timesync import server_now
+
+
+@dataclass
+class AttemptResult:
+    success: bool
+    message: str = ""
+    retryable: bool = True
+
+
+class Logger(Protocol):
+    def __call__(self, msg: str) -> None: ...
+
+
+AttemptFn = Callable[[int], Awaitable[AttemptResult]]
+
+
+def parse_fire_at(fire_at_iso: str) -> float:
+    """ISO 8601 (kèm offset, vd +07:00) -> epoch giây."""
+    return datetime.fromisoformat(fire_at_iso).timestamp()
+
+
+async def _sleep_until(target_epoch: float, offset: float) -> None:
+    """Ngủ tới `target_epoch` theo GIỜ SERVER. Thô trước, mịn (busy-wait) 50ms cuối."""
+    while True:
+        remaining = target_epoch - server_now(offset)
+        if remaining <= 0:
+            return
+        if remaining > 0.05:
+            # ngủ bớt lại một chút để không lố
+            await asyncio.sleep(min(remaining - 0.02, 0.5))
+        else:
+            # 50ms cuối: busy-wait cho chính xác
+            while target_epoch - server_now(offset) > 0:
+                pass
+            return
+
+
+async def run(
+    fire_at_epoch: float,
+    offset: float,
+    attempt: AttemptFn,
+    settings: SniperSettings,
+    log: Logger,
+    *,
+    prewarm: Callable[[], Awaitable[None]] | None = None,
+) -> AttemptResult:
+    """Chờ tới giờ bắn (đã bù offset server) rồi bắn burst theo cấu hình."""
+    fire_local = fire_at_epoch - offset
+    now_local = time.time()
+    log(
+        f"⏳ Chờ bắn lúc {datetime.fromtimestamp(fire_local):%H:%M:%S.%f} "
+        f"(giờ máy) | offset server = {offset*1000:.0f} ms | "
+        f"còn {(fire_local - now_local):.1f}s"
+    )
+
+    # Bắt đầu bắn sớm trước T-0 đúng lead_ms.
+    start_epoch = fire_at_epoch - settings.lead_ms / 1000.0
+
+    # Prewarm ngay trước khi vào cửa sổ bắn (giữ kết nối ấm).
+    if prewarm is not None:
+        await _sleep_until(start_epoch - 0.5, offset)
+        log("🔥 Prewarm kết nối...")
+        await prewarm()
+
+    await _sleep_until(start_epoch, offset)
+    log(f"🚀 BẮN! (T-0 = {datetime.fromtimestamp(fire_local):%H:%M:%S})")
+
+    deadline = start_epoch + settings.burst_window_ms / 1000.0
+    last: AttemptResult = AttemptResult(success=False, message="chưa bắn phát nào")
+
+    for i in range(1, settings.max_attempts + 1):
+        if server_now(offset) > deadline:
+            log(f"⌛ Hết cửa sổ bắn ({settings.burst_window_ms} ms).")
+            break
+
+        t = time.perf_counter()
+        try:
+            last = await attempt(i)
+        except Exception as exc:  # noqa: BLE001 — log mọi lỗi để không crash phiên bắn
+            last = AttemptResult(success=False, message=f"lỗi phát {i}: {exc!r}")
+        dt = (time.perf_counter() - t) * 1000
+
+        log(f"  • Phát {i} ({dt:.0f} ms): {last.message}")
+
+        if last.success:
+            log(f"✅ TRÚNG ở phát {i}: {last.message}")
+            return last
+        if not last.retryable:
+            log(f"🛑 Dừng (lỗi không thể thử lại): {last.message}")
+            return last
+
+        await asyncio.sleep(settings.burst_interval_ms / 1000.0)
+
+    log(f"❌ Không đặt được. Kết quả cuối: {last.message}")
+    return last

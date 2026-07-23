@@ -1,0 +1,15 @@
+# Bí mật — KHÔNG commit
+config.json
+.secret.key
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Log phiên bắn (không nhạy cảm nhưng không cần commit)
+sniper_runs.log
+
+# API notes có thể chứa token thật — cân nhắc trước khi commit
+# docs/api_notes.md
