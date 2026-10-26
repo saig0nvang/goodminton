@@ -3,259 +3,122 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Goodminton 🏸 — Sniper đặt sân</title>
-  <style>
-    :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --fg:#e2e8f0; --muted:#94a3b8;
-            --acc:#22d3ee; --ok:#4ade80; --warn:#fbbf24; --err:#f87171; }
-    * { box-sizing:border-box; }
-    body { margin:0; font-family:system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg);
-           color:var(--fg); }
-    header { padding:16px 20px; border-bottom:1px solid var(--line); display:flex;
-             align-items:center; gap:10px; }
-    header h1 { font-size:18px; margin:0; }
-    .wrap { display:grid; grid-template-columns: 380px 1fr; gap:16px; padding:16px; }
-    @media (max-width:820px){ .wrap{ grid-template-columns:1fr; } }
-    .card { background:var(--card); border:1px solid var(--line); border-radius:12px;
-            padding:16px; }
-    .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em;
-               color:var(--muted); margin:0 0 12px; }
-    label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
-    input, textarea { width:100%; background:#0b1220; border:1px solid var(--line);
-            color:var(--fg); border-radius:8px; padding:8px 10px; font-size:14px; }
-    textarea { font-family:ui-monospace,monospace; min-height:90px; }
-    .row { display:flex; gap:8px; } .row > * { flex:1; }
-    button { border:none; border-radius:8px; padding:10px 14px; font-weight:600;
-             cursor:pointer; font-size:14px; }
-    .btn-save { background:#334155; color:var(--fg); }
-    .btn-start { background:var(--acc); color:#003; width:100%; margin-top:12px;
-                 font-size:16px; padding:12px; }
-    .countdown { font-size:34px; font-weight:700; text-align:center; margin:6px 0;
-                 font-variant-numeric:tabular-nums; }
-    .console { background:#0b1220; border:1px solid var(--line); border-radius:12px;
-               height:100%; min-height:420px; padding:12px; overflow:auto;
-               font-family:ui-monospace,monospace; font-size:13px; line-height:1.5;
-               white-space:pre-wrap; }
-    .hint { font-size:12px; color:var(--muted); margin-top:8px; }
-    .dot { width:8px; height:8px; border-radius:50%; background:var(--err); display:inline-block; }
-    .dot.on { background:var(--ok); }
-    .chips { display:flex; flex-wrap:wrap; gap:8px; }
-    .chip { padding:8px 14px; border:1px solid var(--line); border-radius:20px; cursor:pointer;
-            font-size:14px; user-select:none; background:#0b1220; position:relative; }
-    .chip.sel { background:var(--acc); color:#003; border-color:var(--acc); font-weight:600; }
-    .chip .ord { font-size:11px; margin-left:4px; opacity:.8; }
-  </style>
+  <title>Goodminton · Lịch đặt sân</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=Roboto+Mono:wght@400;500&subset=vietnamese&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/app.css" />
 </head>
 <body>
-  <header>
-    <span>🏸</span><h1>Goodminton — Sniper đặt sân Vinhomes</h1>
-    <span style="margin-left:auto;font-size:12px;color:var(--muted)">
-      <span id="wsdot" class="dot"></span> log</span>
+  <header class="bar">
+    <div class="mark">Goodminton</div>
+    <div class="where">Đặt sân cầu lông · Vinhomes Smart City</div>
+    <div class="sp"></div>
+    <div class="clock" id="clock" aria-label="Giờ hiện tại">—</div>
+    <div class="pill" id="tokenPill" data-tone="idle"><span class="dot"></span><span id="tokenText">Chưa đăng nhập</span></div>
+    <div class="ws" id="ws" data-on="false" title="Kết nối nhật ký realtime"><span class="dot"></span>log</div>
   </header>
 
-  <div class="wrap">
-    <div>
-      <div class="card">
-        <h2>Tài khoản</h2>
-        <label>Số điện thoại</label>
-        <input id="phone" placeholder="09xxxxxxxx" />
-        <label>Mật khẩu</label>
-        <input id="password" type="password" placeholder="(để trống nếu đã lưu)" />
-        <button class="btn-save" onclick="loginNow()" style="width:100%;margin-top:10px">🔐 Đăng nhập trước (kiểm tra)</button>
-        <div class="hint">Nên bấm sớm để chắc login OK. Token sẽ được dùng lại lúc bắn — tới 8:30 khỏi phải login lại.</div>
-        <div style="margin-top:8px;font-size:13px">🔑 Trạng thái token (cục bộ): <b id="token_show">chưa đăng nhập</b></div>
-        <button class="btn-save" onclick="forceCheckToken()" style="width:100%;margin-top:8px">🔎 Kiểm tra token còn sống (gọi API thật)</button>
-        <div style="margin-top:4px;font-size:13px">Kết quả: <b id="token_live_show">chưa kiểm tra</b></div>
+  <main class="layout">
+    <section class="work" aria-labelledby="title">
+      <div class="head">
+        <h1 id="title">Lịch đặt sân</h1>
+        <p id="saveState">Sân mở lúc <span id="openShow">08:30</span> mỗi ngày cho ngày hôm sau</p>
       </div>
 
-      <div class="card" style="margin-top:16px">
-        <h2>Mục tiêu — sân cầu lông 🏸</h2>
-        <label>Giờ chơi (bấm chọn, có thể chọn nhiều — ưu tiên theo thứ tự bấm)</label>
-        <div id="hours" class="chips"></div>
-        <label style="margin-top:12px">Khu sân (bấm chọn, trống = mọi khu)</label>
-        <div id="areas" class="chips"></div>
-      </div>
-
-      <div class="card" style="margin-top:16px">
-        <h2>Hẹn giờ tự đặt</h2>
-        <div class="hint">Mặc định: mở lúc <b>08:30</b> hàng ngày, đặt <b>hôm nay cho slot ngày mai</b>.
-          Tool tự tính giờ bắn = mốc 08:30 gần nhất.</div>
-        <details style="margin-top:8px">
-          <summary style="cursor:pointer;font-size:12px;color:var(--muted)">Nâng cao</summary>
-          <label>Giờ mở đăng ký</label><input id="open_time" value="08:30" placeholder="08:30" />
-        </details>
-        <div style="margin-top:10px;font-size:14px">⏱️ Sẽ bắn lúc: <b id="fire_show">—</b></div>
-        <div style="margin-top:4px;font-size:14px">🏸 Đặt cho ngày: <b id="play_show">—</b></div>
-        <div class="row" style="margin-top:12px">
-          <button class="btn-save" onclick="saveConfig()">💾 Lưu cấu hình</button>
+      <fieldset class="sec" id="secLogin">
+        <legend class="lab">Đăng nhập<span>Tài khoản Vinhomes Resident</span></legend>
+        <div>
+          <form class="login" id="loginForm" autocomplete="on">
+            <label class="field"><small>Số điện thoại</small>
+              <input id="phone" name="phone" inputmode="tel" autocomplete="username" placeholder="09xx xxx xxx" /></label>
+            <label class="field"><small>Mật khẩu</small>
+              <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" /></label>
+            <button class="btn2" id="loginBtn" type="submit">Đăng nhập</button>
+          </form>
+          <p class="status-line" id="loginStatus" data-tone="idle"><span class="dot"></span><span id="loginText">Đăng nhập trước để token sẵn sàng lúc bắn.</span></p>
         </div>
-        <button class="btn-start" onclick="start()">🚀 START (hẹn giờ)</button>
-        <button class="btn-save" onclick="stopSniper()" style="width:100%;margin-top:8px;background:#7f1d1d;color:#fff">🛑 STOP (huỷ lịch)</button>
-        <div class="hint">Bật lúc nào cũng được — tool chỉ đăng nhập sát giờ (token tươi) rồi tự bắn.</div>
+      </fieldset>
+
+      <fieldset class="sec">
+        <legend class="lab">Khu sân<span>Không chọn = mọi khu</span></legend>
+        <div class="chips" id="areas"></div>
+      </fieldset>
+
+      <fieldset class="sec">
+        <legend class="lab">Ngày chơi</legend>
+        <div>
+          <div class="g7" id="days"></div>
+          <p class="hint" id="dayHint">—</p>
+        </div>
+      </fieldset>
+
+      <fieldset class="sec">
+        <legend class="lab">Giờ chơi<span>Mỗi ca 2 tiếng</span></legend>
+        <div>
+          <div class="g7" id="hours"></div>
+          <p class="hint" id="hourHint">Bấm theo thứ tự ưu tiên. Ca bấm trước được thử trước.</p>
+        </div>
+      </fieldset>
+
+      <details class="adv" id="adv">
+        <summary><span class="chev" aria-hidden="true"></span><span class="lab">Nâng cao</span><span class="adv-sum" id="advSum"></span></summary>
+        <div class="adv-body">
+          <label class="field"><small>Mã sân ưu tiên (cách nhau dấu phẩy)</small>
+            <input id="courtCodes" placeholder="vd VHSMC_CL06 · trống = sân trống bất kỳ" spellcheck="false" /></label>
+          <label class="field field-s"><small>Giờ mở đăng ký</small>
+            <input id="openTime" type="time" value="08:30" /></label>
+          <div class="check">
+            <button class="btn2" id="checkBtn" type="button">Kiểm tra token với máy chủ</button>
+            <p id="checkText">Gọi 1 request thật tới Vinhomes. Đừng bấm liên tục.</p>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <aside class="side" aria-label="Phiếu hẹn">
+      <div class="slot" aria-hidden="true"></div>
+      <div class="tk" id="ticket" data-state="draft" aria-live="polite">
+        <div class="tk-h"><span id="tkTitle">PHIẾU NHÁP</span><span class="tk-sub">VHSC · GOODMINTON</span></div>
+        <div class="big">
+          <b id="tkFire">08:30</b><i id="tkFireMs">.7</i>
+          <p><span id="tkFireLabel">Gọi số lúc</span><strong id="tkFireDay">—</strong><span id="tkFireExact"></span></p>
+        </div>
+        <div class="no">Số phiếu <span id="tkNo">—</span></div>
+        <div class="cut"></div>
+        <dl class="rows">
+          <div class="r"><dt>Ngày chơi</dt><dd id="tkDate">—</dd></div>
+          <div class="r"><dt>Khu</dt><dd id="tkArea">—</dd></div>
+          <div class="r"><dt>Giờ</dt><dd id="tkHours">—</dd></div>
+          <div class="r"><dt>Tài khoản</dt><dd id="tkAcc">—</dd></div>
+        </dl>
+        <div class="cut"></div>
+        <div class="cd">
+          <div><div class="cap" id="cdCap">Còn</div><b id="countdown">--:--:--</b><div class="stamp" id="stamp" aria-hidden="true"></div></div>
+          <div class="st"><span class="st-k"><i></i><span id="stKey">CHƯA HẸN GIỜ</span></span><span id="stNote">Chọn giờ rồi bấm hẹn giờ</span></div>
+        </div>
+        <div class="cut"></div>
+        <p class="foot" id="tkFoot">Giữ máy và tab này mở tới khi gọi số</p>
       </div>
-    </div>
+      <div class="acts">
+        <button class="btn1" id="armBtn" type="button">Hẹn giờ đặt sân <small>LẤY SỐ</small></button>
+        <button class="btn2" id="stopBtn" type="button" disabled>Huỷ lịch</button>
+      </div>
+      <p class="act-msg" id="actMsg" role="status"></p>
+    </aside>
 
-    <div class="card" style="display:flex;flex-direction:column">
-      <h2>Log realtime</h2>
-      <div class="countdown" id="countdown">—</div>
-      <div class="console" id="console"></div>
-    </div>
-  </div>
+    <section class="log" aria-labelledby="logTitle">
+      <div class="log-h">
+        <h2 class="lab" id="logTitle">Nhật ký</h2>
+        <p id="logConn"><span class="dot"></span><span>đang kết nối…</span></p>
+        <button class="link" id="clearLog" type="button">Xoá nhật ký</button>
+      </div>
+      <div class="lines" id="lines" role="log" aria-live="polite">
+        <p class="empty" id="logEmpty">Chưa có gì. Đăng nhập, hẹn giờ và kết quả bắn sẽ hiện ở đây theo thời gian thực.</p>
+      </div>
+    </section>
+  </main>
 
-<script>
-const $ = id => document.getElementById(id);
-
-function logLine(msg){
-  const c = $("console");
-  c.textContent += msg + "\n";
-  c.scrollTop = c.scrollHeight;
-}
-
-// ---- WebSocket log ----
-let ws;
-function connectWS(){
-  ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => $("wsdot").classList.add("on");
-  ws.onclose = () => { $("wsdot").classList.remove("on"); setTimeout(connectWS, 1500); };
-  ws.onmessage = e => logLine(e.data);
-}
-connectWS();
-
-// ---- Chip pickers (giờ + khu) ----
-const HOURS = ["06:00","08:00","10:00","14:00","16:00","18:00","20:00"];
-const AREAS = ["Tonkin","S1","S2","Masteri","MIK"];   // "Nội khu ..." — lọc theo chuỗi con
-const pick = { hours: [], areas: [] };   // mảng đã chọn, giữ thứ tự ưu tiên
-
-function buildChips(containerId, values, key){
-  const box = $(containerId); box.innerHTML = "";
-  values.forEach(v => {
-    const el = document.createElement("div");
-    el.className = "chip"; el.dataset.val = v; el.textContent = v;
-    el.onclick = () => toggleChip(key, v, el);
-    box.appendChild(el);
-  });
-}
-function toggleChip(key, v, el){
-  const arr = pick[key]; const i = arr.indexOf(v);
-  if (i >= 0) arr.splice(i,1); else arr.push(v);
-  renderChips(key);
-}
-function renderChips(key){
-  const box = $(key === "hours" ? "hours" : "areas");
-  [...box.children].forEach(el => {
-    const v = el.dataset.val; const idx = pick[key].indexOf(v);
-    el.classList.toggle("sel", idx >= 0);
-    el.innerHTML = v + (idx>=0 && key==="hours" ? `<span class="ord">#${idx+1}</span>` : "");
-  });
-}
-buildChips("hours", HOURS, "hours");
-buildChips("areas", AREAS, "areas");
-
-// ---- Load / save config ----
-let fireAtIsoServer = "";   // giờ bắn do server tự tính, dùng cho đếm ngược
-async function loadConfig(){
-  const r = await fetch("/api/config"); const c = await r.json();
-  $("phone").value = c.phone || "";
-  pick.hours = (c.target.want_hours || []).filter(h => HOURS.includes(h));
-  pick.areas = (c.target.area_names || []).filter(a => AREAS.includes(a));
-  renderChips("hours"); renderChips("areas");
-  const s = c.sniper || {};
-  if (s.open_time) $("open_time").value = s.open_time;
-  fireAtIsoServer = s.fire_at_iso || "";
-  playDate = c.target.date || "";
-  showFire();
-}
-loadConfig();
-
-let playDate = "";
-function showFire(){
-  $("fire_show").textContent = fireAtIsoServer
-    ? new Date(fireAtIsoServer).toLocaleString("vi-VN") : "— (bấm Lưu để tính)";
-  if ($("play_show")) $("play_show").textContent = playDate || "—";
-}
-
-function splitList(s){
-  return (s || "").split(",").map(x => x.trim()).filter(Boolean);
-}
-
-async function saveConfig(){
-  const body = {
-    account: { phone: $("phone").value, password: $("password").value || undefined },
-    target: {
-      utility_id: 78,
-      want_hours: pick.hours,
-      area_names: pick.areas,
-      court_codes: [],
-    },
-    sniper: { auto_schedule: true, open_time: $("open_time").value || "08:30" },
-  };
-  const r = await fetch("/api/config", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify(body)});
-  const j = await r.json();
-  logLine(j.ok ? "💾 Đã lưu cấu hình." : "⚠️ Lưu thất bại.");
-  $("password").value = "";
-  await loadConfig();   // nạp lại để lấy giờ bắn server vừa tính
-}
-
-async function start(){
-  await saveConfig();
-  const r = await fetch("/api/start", {method:"POST"});
-  const j = await r.json();
-  logLine(j.ok ? "🚀 Đã START — tool đã hẹn giờ, xem log bên dưới." : "⛔ " + j.error);
-}
-
-async function loginNow(){
-  // lưu tài khoản trước (nếu vừa nhập) rồi đăng nhập thử
-  await saveConfig();
-  logLine("🔐 Đang đăng nhập trước...");
-  const r = await fetch("/api/login", {method:"POST"});
-  const j = await r.json();
-  logLine(j.ok ? "✅ Đăng nhập trước OK — token đã lưu, sẵn sàng cho giờ bắn."
-               : "⛔ Đăng nhập lỗi: " + (j.error||""));
-  await refreshTokenStatus();
-}
-
-// Kiểm tra hạn token — đọc cục bộ từ JWT, KHÔNG gọi API Vinhomes, bấm/gọi bao nhiêu lần cũng an toàn.
-async function refreshTokenStatus(){
-  const r = await fetch("/api/token-status"); const j = await r.json();
-  const el = $("token_show");
-  if (!j.logged_in) { el.textContent = "chưa đăng nhập"; return; }
-  if (j.expired) { el.textContent = "❌ đã hết hạn — cần đăng nhập lại"; return; }
-  const s = Math.max(0, Math.round(j.seconds_left || 0));
-  const h = Math.floor(s/3600), m = Math.floor(s%3600/60);
-  el.textContent = `✅ còn hạn ~${h}h${m}p (hết hạn: ${new Date(j.expires_at).toLocaleString("vi-VN")})`;
-}
-refreshTokenStatus();
-setInterval(refreshTokenStatus, 30000);   // tự cập nhật mỗi 30s, không tốn request API Vinhomes
-
-// Force-check: gọi THẬT lên server Vinhomes để xác nhận token còn dùng được (tốn 1 request).
-async function forceCheckToken(){
-  $("token_live_show").textContent = "đang kiểm tra...";
-  const r = await fetch("/api/token-check", {method:"POST"});
-  const j = await r.json();
-  if (!j.ok) { $("token_live_show").textContent = "⚠️ " + (j.error || "lỗi"); return; }
-  if (!("live" in j)) { $("token_live_show").textContent = "chưa đăng nhập"; return; }
-  $("token_live_show").textContent = j.live
-    ? "✅ CÒN SỐNG (HTTP " + j.http_status + ")"
-    : "❌ KHÔNG dùng được (HTTP " + j.http_status + ")";
-}
-
-async function stopSniper(){
-  const r = await fetch("/api/stop", {method:"POST"});
-  const j = await r.json();
-  logLine(j.ok ? "🛑 Đã gửi lệnh STOP." : "⚠️ " + (j.error||"không dừng được"));
-}
-
-// ---- Countdown ----
-setInterval(() => {
-  if(!fireAtIsoServer){ $("countdown").textContent = "—"; return; }
-  const diff = new Date(fireAtIsoServer).getTime() - Date.now();
-  if (diff <= 0){ $("countdown").textContent = "00:00.000"; return; }
-  const s = Math.floor(diff/1000), ms = diff%1000;
-  const hh = String(Math.floor(s/3600)).padStart(2,"0");
-  const mm = String(Math.floor(s%3600/60)).padStart(2,"0");
-  const ss = String(s%60).padStart(2,"0");
-  $("countdown").textContent = `${hh}:${mm}:${ss}.${String(ms).padStart(3,"0")}`;
-}, 47);
-</script>
+  <script src="/static/app.js"></script>
 </body>
 </html>
