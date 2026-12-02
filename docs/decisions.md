@@ -11,6 +11,8 @@ Status quyết định: active | under review | replaced by #N
   - "ok thử đi, đặt được thì hủy" (probe thật: đặt được sân thì hủy ngay)
 - [owner] Mức tự chủ: production
 - [owner] Chế độ chạy: solo
+- [owner] 2026-12-02 (sau khi agent đưa ra các hướng: khu khác, giờ khác, đặt tay khi được báo, canh sân nhả, tài khoản người quen): "tôi không chấp nhận tất cả những thứ bạn nói. tôi muốn tool tự đặt được cho khung hot là 18h, mục đích chính chỉ mik + tonkin, các sân khác là optional khi tôi muốn, chỉ cài một lần, tôi không muốn bấm điện thoại vì phải thao tác UI, thường thua, chấp nhận mọi rủi ro"
+- [owner] 2026-12-02, cách thử H2 (930 lúc 08:30 là "hết chỗ giả"): "để thử H2, mai cứ đặt bất kì sân nào khác không hot, ít người tranh, vào giờ vắng kiểu 10h sáng là được"
 
 ## Assumptions
 <!-- Giả định về hệ thống bên ngoài (API Vinhomes). real-probe* = chỉ thử giờ vắng, chưa ở cao điểm 08:30. -->
@@ -43,6 +45,20 @@ Status quyết định: active | under review | replaced by #N
      Một dòng: ngày — chuyện gì — lẽ ra là signal nào. -->
 
 ---
+
+## #009 — [2026-12-02] Thí nghiệm 08:30 ngày 3/12: nối đuôi lúc nghẽn (M1) và 930 giả (H2)
+
+**Status:** đã hẹn — timer `goodminton-peak-exp` trên vps2 chạy 08:26 (VN) 3/12, bắn 08:30:00,05 + phần lùi theo sai số đo giờ. Lịch bắn 18h thật ngày 3/12 đã gỡ (service `/api/stop`, laptop `armed=false`).
+**Nguồn:** owner — "mai chỉ dùng để thử thôi, không cần thực sự cố đặt được sân"; "18h tonkin nối đuôi để test hướng mới ... nếu không được thì thử nối đuôi tonkin 10h, nếu không được thì đi đủ phễu tonkin 10h". Cách cài đặt là `[agent]`.
+**Approach:** `.analysis/peak_experiment.py` (không thuộc repo, không đụng code bắn thật). Ngày chơi 4/12, cùng sân Tonkin CL06:
+  1. T+0 booking-time ∥ places 18:00 ∥ places 10:00; T+0,2 ticket-info 18:00 (2 lệnh xem còn bay), T+0,3 book 18:00 **nối đuôi**, không book lại.
+  2. Không đặt được → 10:00 nối đuôi. 3. Không đặt được → 10:00 đủ phễu (ticket-info 200 rồi book).
+  4. ~65s sau lệnh book đầu: places 18:00 Tonkin + MIK, sân trống → ticket-info → book.
+  18:00 đặt được → giữ, dừng. 10:00 đặt được → hủy ngay. Book giữ ≤3/60s (chờ cửa sổ nếu bắn sớm 1059 làm tốn lượt; log ghi rõ).
+**Dựa vào giả định:** A2, A3, A4, A6 (gate theo khung: places 10:00 ở T+0 đủ cho ticket-info 10:00), A8, A9, A11.
+**Đọc kết quả:** 10:00 (hoặc 18:00) đặt được → bác H2, 930 ở 18h là thua thật (H1). 10:00 đủ phễu 930 trong khi places 10:00 báo trống → ủng hộ H2. Book nối đuôi 1321 → M1 đúng lúc nghẽn (tắt nối đuôi theo kill criteria #008). Log: `~/goodminton/peak-experiment-2026-12-03.log` + journal `goodminton-peak-exp`.
+**Thử trước:** chạy khô 3 kịch bản máy chủ giả (h1, h2, m1ok); thử khói thật 21:09 2/12 (ngoài giờ mở → 1059 như dự kiến): đăng nhập, đo giờ ±192ms, hâm nóng, bắn T+0, hook log body + cf-ray/Date đều chạy.
+**Sau thí nghiệm:** owner hẹn lại các ngày tiếp theo trên web như thường (code bắn thật giữ nguyên, nối đuôi bật).
 
 ## #008 — [2026-12-02] Book nối đuôi ticket-info (quyết bởi owner)
 
