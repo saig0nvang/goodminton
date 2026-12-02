@@ -46,7 +46,7 @@ Status quyết định: active | under review | replaced by #N
 
 ## #008 — [2026-12-02] Book nối đuôi ticket-info (quyết bởi owner)
 
-**Status:** active, đang chờ owner chọn phạm vi (xem memo)
+**Status:** active — owner chọn giữ nguyên (A), nguyên văn: "giữ nguyên như bây giờ đi" (2026-12-02)
 **Nguồn:** owner yêu cầu nguyên văn "áp dụng cách mới đi" (2026-12-02), sau khi agent đề xuất "gửi ticket-info, rồi gửi book ở δ khoảng 100ms; nếu book bị 1321 mà ticket-info về 200 thì book lại ngay". Cách cài đặt là `[agent]`.
 **Approach:** `app/booking.py` — `BOOK_PIPELINE_DELAY = 0.1`; `_pipelined()` dùng cho cả ticket-info đón đầu và phễu thường; tham số `pipeline=True` của `make_resolve_book_attempt`. Book nối đuôi bị 1321 → tắt nối đuôi cả phiên, chờ ticket-info 200 rồi book lại. Book nối đuôi bị 1059 (bắn sớm) → tắt nối đuôi, thử lại sau 0,3s. 2 lệnh xem lỗi trước khi ticket-info về → không chờ ticket-info. Prewarm 4 kết nối.
 **Dựa vào giả định:** A2, A3, A16a, A16b, M1
@@ -71,7 +71,7 @@ Status quyết định: active | under review | replaced by #N
   8. Prewarm 3 → 4 kết nối (`app/main.py`).
   9. Probe P-order (A17): **chưa chạy, hỏi owner** — cần 1 lần đăng nhập (đá phiên app điện thoại) và một khung chưa ticket-info trong ngày.
   10. Code trên VPS: VPS (`vps2`) chạy code cũ 33 ngày, không hẹn giờ; thay đổi chưa commit, không ở branch `spike/`. Deploy **chờ owner duyệt**. Lý do không tách `spike/`: owner yêu cầu áp dụng thẳng; `pipeline=False` là đường lùi một dòng.
-- **Decision:** giữ nối đuôi (A) trong code, sửa 5a/5b/tài liệu/test/prewarm; phạm vi A/B/C cho lần bắn thật do owner chọn — quyết bởi: agent (phần sửa), owner (phạm vi)
+- **Decision:** giữ nối đuôi (A) trong code, sửa 5a/5b/tài liệu/test/prewarm; owner chọn A ("giữ nguyên như bây giờ đi") — quyết bởi: agent (phần sửa), owner (phạm vi)
 - **Owner đã được báo:** có (tóm tắt 2026-12-02 chiều)
 - **Outcome** (điền sau): log 08:30 kế tiếp — book nối đuôi trả gì, book thật gửi lúc T+?
 
