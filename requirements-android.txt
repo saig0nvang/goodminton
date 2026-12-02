@@ -1,0 +1,4 @@
+-r requirements.txt
+# Optional: original APK SDKs supply fresh headers; Booking still submits HTTP.
+frida==17.24.3
+frida-tools==14.11.0

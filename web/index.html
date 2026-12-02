@@ -17,9 +17,11 @@
     <div class="clock" id="clock" aria-label="Giờ hiện tại">—</div>
     <div class="pill" id="tokenPill" data-tone="idle"><span class="dot"></span><span id="tokenText">Chưa đăng nhập</span></div>
     <div class="ws" id="ws" data-on="false" title="Kết nối nhật ký realtime"><span class="dot"></span>log</div>
+    <form method="post" action="/logout"><button class="out" type="submit" title="Khoá trang trên trình duyệt này" aria-label="Khoá trang"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>Khoá</span></button></form>
   </header>
 
   <main class="layout">
+    <div class="top">
     <section class="work" aria-labelledby="title">
       <div class="head">
         <h1 id="title">Lịch đặt sân</h1>
@@ -41,20 +43,28 @@
       </fieldset>
 
       <fieldset class="sec">
-        <legend class="lab">Khu sân<span>Không chọn = mọi khu</span></legend>
-        <div class="chips" id="areas"></div>
-      </fieldset>
-
-      <fieldset class="sec">
-        <legend class="lab">Ngày chơi</legend>
+        <legend class="lab">Ngày chơi<span>Chọn được nhiều ngày</span></legend>
         <div>
           <div class="g7" id="days"></div>
           <p class="hint" id="dayHint">—</p>
         </div>
       </fieldset>
 
+      <fieldset class="sec" id="secScope" hidden>
+        <legend class="lab">Cài cho<span>Mặc định dùng chung</span></legend>
+        <div>
+          <div class="chips" id="scope"></div>
+          <p class="hint" id="scopeHint">—</p>
+        </div>
+      </fieldset>
+
       <fieldset class="sec">
-        <legend class="lab">Giờ chơi<span>Mỗi ca 2 tiếng</span></legend>
+        <legend class="lab">Khu sân<span id="areaGloss">Không chọn = mọi khu</span></legend>
+        <div class="chips" id="areas"></div>
+      </fieldset>
+
+      <fieldset class="sec">
+        <legend class="lab">Giờ chơi<span id="hourGloss">Mỗi ca 2 tiếng</span></legend>
         <div>
           <div class="g7" id="hours"></div>
           <p class="hint" id="hourHint">Bấm theo thứ tự ưu tiên. Ca bấm trước được thử trước.</p>
@@ -72,6 +82,10 @@
             <button class="btn2" id="checkBtn" type="button">Kiểm tra token với máy chủ</button>
             <p id="checkText">Gọi 1 request thật tới Vinhomes. Đừng bấm liên tục.</p>
           </div>
+          <div class="check">
+            <button class="btn2" id="slotsBtn" type="button">Kiểm tra sân trống</button>
+            <p id="slotsText" role="status">Xem sân phù hợp với ngày và ca đã chọn. Thao tác này chỉ đọc lịch sân.</p>
+          </div>
         </div>
       </details>
     </section>
@@ -81,7 +95,7 @@
       <div class="tk" id="ticket" data-state="draft" aria-live="polite">
         <div class="tk-h"><span id="tkTitle">PHIẾU NHÁP</span><span class="tk-sub">VHSC · GOODMINTON</span></div>
         <div class="big">
-          <b id="tkFire">08:30</b><i id="tkFireMs">.7</i>
+          <b id="tkFire">08:30</b><i id="tkFireMs"></i>
           <p><span id="tkFireLabel">Gọi số lúc</span><strong id="tkFireDay">—</strong><span id="tkFireExact"></span></p>
         </div>
         <div class="no">Số phiếu <span id="tkNo">—</span></div>
@@ -103,9 +117,15 @@
       <div class="acts">
         <button class="btn1" id="armBtn" type="button">Hẹn giờ đặt sân <small>LẤY SỐ</small></button>
         <button class="btn2" id="stopBtn" type="button" disabled>Huỷ lịch</button>
+        <button class="btn2" id="cancelBtn" type="button" hidden>Hủy sân đã đặt</button>
       </div>
       <p class="act-msg" id="actMsg" role="status"></p>
+      <section class="queue" id="queue" aria-labelledby="queueTitle" hidden>
+        <h2 class="lab" id="queueTitle">Hàng đợi<span id="queueCount"></span></h2>
+        <ol id="queueList"></ol>
+      </section>
     </aside>
+    </div>
 
     <section class="log" aria-labelledby="logTitle">
       <div class="log-h">

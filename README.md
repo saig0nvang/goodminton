@@ -8,7 +8,16 @@ Cấu hình sẵn tài khoản / sân / khung giờ, backend tự động **bắ
 
 ---
 
-## Trạng thái: ĐÃ HOÀN THIỆN & TEST THẬT ✅
+## Trạng thái kiểm chứng — 2026-10-26
+
+Đăng nhập và đọc sân trống trên server thật chạy được. Đã khôi phục chữ ký `cs`
+từ APK 1.6.0 và khớp mẫu request đặt thành công đã bắt trước đây. Lần thử HTTP trước
+nhận **1321**; bản mới còn cần kiểm chứng đặt thật trong giờ đăng ký.
+App chính thức trên emulator đã đặt thành công S1-02 ngày 27/10, nhưng chưa chứng minh
+được đường HTTP của tool. Đã thêm nhánh HTTP lấy token SDK nền, không bấm UI;
+nhánh này còn cần kiểm chứng server trong giờ đăng ký.
+Đã dựng `transport="dart"` khớp fingerprint TLS đo từ APK; chưa xác nhận hết lỗi 1321.
+Chi tiết mới nhất: [docs/api-investigation.md](docs/api-investigation.md).
 
 API thật đã bắt được và code đã chạy end-to-end với server Vinhomes:
 
@@ -16,14 +25,28 @@ API thật đã bắt được và code đã chạy end-to-end với server Vinh
 |-----------|-----------|
 | `auth.py` — login `iam/v0/security/oauth-login` | ✅ test thật OK |
 | `catalog.py` — utility / booking-time / classifies / places | ✅ test thật OK |
-| `booking.py` — POST `customer-utility/booking` | ✅ endpoint xác minh (server bỏ qua chữ ký `cs`) |
+| `booking.py` — POST `customer-utility/booking` | Tính đúng `cs`; đang điều tra lỗi 1321 trên server thật |
 | `sniper.py` — canh giờ server + bắn burst | ✅ dry-run T-0 OK |
 | Web UI + WebSocket log | ✅ |
 
 Chi tiết API đầy đủ: [docs/api_notes.md](docs/api_notes.md).
 
-**Còn lại:** 1 lần test đặt thật khi tài khoản còn quota (mỗi ngày chỉ đặt được 1 sân) —
-xem mục "Kiểm chứng cuối".
+**Còn lại:**
+- Đối chiếu app chính thức với tool để xử lý lỗi 1321, sau đó xác nhận một booking thật.
+- ✅ Giờ mở slot **đã xác nhận = 08:30** (2026-07-23) — trùng mặc định của tool, không cần chỉnh.
+
+**Đã bổ sung (2026-07-23):**
+- Ngân sách rate-limit: tổng số POST `/booking` mỗi phiên bị chặn ở **3/60s** (khớp giới
+  hạn thật ở docs mục 4c) — không còn bắn thừa làm dính "1 tiện ích/60s".
+- Hết quota (code 1102) -> **dừng ngay**, không retry vô ích.
+- Chặn START khi **chưa chọn giờ chơi**.
+- **Lịch bền qua restart**: bấm START ghi cờ `armed` xuống `config.json`; nếu tiến trình/máy
+  bị khởi động lại trước giờ bắn, tool tự khôi phục phiên. STOP hoặc kết thúc phiên sẽ gỡ cờ.
+- UI thêm ô **Mã sân ưu tiên** (lọc cứng đúng sân cần — giảm số lệnh đặt).
+- 🔑 **Resolve LIVE (mặc định bật):** lúc bắn gọi `booking-time + places` để lấy đúng
+  `timeConstraintId`/`placeId` + tình trạng trống THẬT rồi mới đặt — sửa lỗi lần chạy
+  2026-07-11 bị 930 "hết chỗ" oan do đút mã cứng `18:00→591` chưa kiểm chứng (chi tiết:
+  api_notes.md mục 4f).
 
 ---
 
@@ -59,10 +82,13 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ## Kiểm chứng cuối (cần bạn làm khi còn quota)
 
-Vì hôm nay tài khoản đã đặt 1 sân (hết quota), chưa chạy được phát đặt thật cuối cùng.
-Khi có quota (ngày chưa đặt sân nào), cấu hình mục tiêu + giờ bắn rồi bấm START để xác nhận
-tool đặt được thật. (Đã chứng minh: server chấp nhận `cs` bất kỳ, và mọi bước đọc/đăng nhập
-đều chạy đúng — nên xác suất thành công rất cao.)
+Chỉ xác nhận tool đặt được khi POST trả `data.transactionId` và tra cứu giao dịch
+cho thấy đúng sân/ngày/giờ. Các thử nghiệm với vị trí giả không chứng minh server bỏ
+qua `cs`. Tool hiện đã thay chữ ký ngẫu nhiên bằng công thức lấy từ APK.
+
+Trong Web UI, mục Nâng cao có **Kiểm tra sân trống**: chỉ đọc sân theo cấu hình,
+không gửi lệnh đặt. Phiên đăng nhập được mã hoá trong `.session.enc` để dùng lại sau
+khi backend khởi động lại.
 
 ---
 

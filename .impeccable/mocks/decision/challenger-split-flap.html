@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Goodminton · Bảng lật</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap&subset=vietnamese" rel="stylesheet">
+<style>
+:root{--ground:#ECEDEE;--wall:#DEE0E3;--ink:#111214;--mute:#5E646B;--rule:#C8CCD1;--amber:#F5A524;--red:#C2372B;--steel:#8A9097;--board:#111214;--flapA:#1E2023;--flapB:#17181B;--bmute:#878C93}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden}
+body{display:grid;grid-template-columns:600px 840px;font:400 14px/1.4 "Be Vietnam Pro",sans-serif;color:var(--ink);background:var(--ground);-webkit-font-smoothing:antialiased}
+.form{padding:30px 40px 32px;border-right:1px solid var(--rule);display:flex;flex-direction:column}
+.brand{display:flex;align-items:baseline;justify-content:space-between;padding-bottom:16px;border-bottom:2px solid var(--ink)}
+.brand h1{font:700 32px/1 "Barlow Condensed";letter-spacing:.03em;text-transform:uppercase}
+.brand span{font-size:12px;color:var(--mute)}
+section{padding:16px 0 18px;border-bottom:1px solid var(--rule)}
+.lab{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.lab em{font-style:normal;font-weight:400;letter-spacing:0;text-transform:none;color:var(--mute);font-size:12px}
+.login{display:grid;grid-template-columns:1fr 1fr auto;gap:8px}
+input{height:40px;width:100%;border:1px solid var(--rule);background:#fff;padding:0 12px;font:inherit;color:var(--ink);border-radius:2px}
+.btn{height:40px;padding:0 18px;border:1px solid var(--ink);background:#fff;font:600 14px "Be Vietnam Pro";color:var(--ink);border-radius:2px}
+.tok{margin-top:9px;font-size:12px;color:var(--mute);display:flex;align-items:center;gap:7px}
+.tok i{width:7px;height:7px;border-radius:50%;background:#2F8F5B}
+.tok b{color:var(--ink);font-weight:600}
+.chips{display:flex;gap:6px}
+.chip{height:38px;padding:0 18px;display:inline-flex;align-items:center;border:1px solid var(--rule);background:#fff;font-weight:500;border-radius:2px}
+.on{background:var(--ink)!important;color:#fff!important;border-color:var(--ink)!important}
+.grid7{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.day{height:56px;border:1px solid var(--rule);background:#fff;border-radius:2px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11.5px;color:var(--mute);line-height:1.2}
+.day b{font:600 19px/1.1 "Barlow Condensed";color:inherit}
+.day b{color:var(--ink)}.day.on b{color:#fff}
+.hr{position:relative;height:42px;border:1px solid var(--rule);background:#fff;border-radius:2px;display:flex;align-items:center;justify-content:center;font:600 19px "Barlow Condensed";font-variant-numeric:tabular-nums}
+.rk{position:absolute;top:-8px;right:-5px;width:20px;height:18px;background:var(--amber);color:var(--ink);font:700 12px/18px "Barlow Condensed";text-align:center;border-radius:2px;box-shadow:0 0 0 2px var(--ground)}
+.adv{display:flex;justify-content:space-between;align-items:center;padding:14px 0;border-bottom:1px solid var(--rule);font-weight:600;font-size:13.5px}
+.adv span{font-weight:400;color:var(--mute);font-size:12px}
+.armed{margin-top:auto;font-size:12.5px;color:var(--mute);display:flex;gap:8px;align-items:center;padding-bottom:12px}
+.armed b{color:var(--ink);font-weight:600}
+.armed i{width:8px;height:8px;background:var(--amber);border-radius:1px}
+.act{display:grid;grid-template-columns:1fr 150px;gap:10px}
+.primary{height:54px;background:var(--amber);border:1px solid #D98C0E;color:var(--ink);font:700 16px "Be Vietnam Pro";border-radius:2px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.12)}
+.ghost{height:54px;background:transparent;border:1px solid #9AA0A7;color:var(--ink);font:600 15px "Be Vietnam Pro";border-radius:2px}
+.wall{background:var(--wall);padding:30px 40px 32px;display:flex;flex-direction:column;gap:20px}
+.frame{padding:10px;border-radius:4px;background:repeating-linear-gradient(90deg,#959BA2 0 1px,#8A9097 1px 3px,#80868D 3px 4px);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 -1px 0 rgba(0,0,0,.25),0 18px 30px -18px rgba(0,0,0,.5)}
+.board{background:var(--board);padding:16px 24px 14px;color:#F2F1EC;font-family:"Barlow Condensed";border-radius:2px;box-shadow:inset 0 0 0 1px #000,inset 0 2px 6px rgba(0,0,0,.6)}
+.top{display:flex;justify-content:space-between;align-items:center;font:600 13px "Barlow Condensed";letter-spacing:.16em;color:var(--bmute);padding-bottom:12px;border-bottom:1px solid #25272B}
+.top b{color:var(--amber);font-weight:600;display:flex;align-items:center;gap:8px}
+.top b::before{content:"";width:7px;height:7px;background:var(--amber);border-radius:50%}
+.clock{display:flex;align-items:flex-end;justify-content:space-between;padding:16px 0 18px;border-bottom:1px solid #25272B}
+.clock small,.fire small{display:block;font:600 12px "Barlow Condensed";letter-spacing:.18em;color:var(--bmute);margin-bottom:8px}
+.flaps{display:flex;align-items:center;gap:5px}
+.fl{position:relative;width:54px;height:80px;border-radius:3px;background:linear-gradient(var(--flapA) 0 50%,var(--flapB) 50%);font:600 66px/80px "Barlow Condensed";text-align:center;color:#F4F3EE;box-shadow:inset 0 0 0 1px #000,0 1px 0 #2B2D31}
+.fl::after,.w i::after{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:#000;box-shadow:0 1px 0 rgba(255,255,255,.05)}
+.fl::before{content:"";position:absolute;top:50%;left:-2px;width:3px;height:8px;margin-top:-4px;background:#3A3D42;border-radius:1px}
+.cn{font:600 50px/1 "Barlow Condensed";color:#7A8087;margin:0 4px 10px}
+.fire{text-align:right}
+.fire strong{display:block;font:600 34px/1 "Barlow Condensed";letter-spacing:.05em;font-variant-numeric:tabular-nums}
+.fire span{display:block;margin-top:8px;font:500 15px "Barlow Condensed";letter-spacing:.1em;color:#B9BDC2}
+.row{display:grid;grid-template-columns:40px 187px 85px 102px 68px 1fr;gap:16px;align-items:center;height:50px;border-bottom:1px solid #1D1F22}
+.head{height:36px;font:600 12px "Barlow Condensed";letter-spacing:.16em;color:var(--bmute);border-bottom:1px solid #2A2C30}
+.w{display:flex;gap:2px}
+.w i{position:relative;font-style:normal;width:15px;height:32px;display:inline-flex;align-items:center;justify-content:center;padding-top:3px;background:linear-gradient(var(--flapA) 0 50%,var(--flapB) 50%);border-radius:2px;font:600 20px/1 "Barlow Condensed";color:#F2F1EC;box-shadow:inset 0 0 0 1px #000}
+.amb i{color:var(--amber)}
+.dim i{color:#B4B8BD}
+.blank i{background:linear-gradient(#18191C 0 50%,#141517 50%)}
+.legend{display:flex;align-items:center;gap:22px;padding-top:12px;font:600 12px "Barlow Condensed";letter-spacing:.16em;color:var(--bmute)}
+.legend span{display:flex;align-items:center;gap:8px;color:#C9CCD0}
+.legend span::before{content:"";width:10px;height:10px;border-radius:1px;background:var(--c)}
+.legend .r{color:#E06A5E}
+.log{flex:1;background:#fff;border:1px solid var(--rule);border-radius:2px;display:flex;flex-direction:column;min-height:0}
+.log header{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--rule);font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.log header span{font-weight:400;letter-spacing:0;text-transform:none;color:var(--mute);font-size:12px}
+.log ol{list-style:none;padding:8px 16px;font-size:13px;font-variant-numeric:tabular-nums}
+.log li{padding:4px 0;display:flex;gap:12px;color:#3A3F45}
+.log li time{color:#5E646B;font-feature-settings:"tnum"}
+.log li.now{color:var(--ink);font-weight:600}
+.log li.now time{color:var(--ink)}
+</style>
+</head>
+<body>
+<main class="form">
+  <div class="brand"><h1>Goodminton</h1><span>Đặt sân cầu lông · Vinhomes Smart City</span></div>
+  <section>
+    <div class="lab">Đăng nhập <em>Tài khoản Vinhomes Resident</em></div>
+    <div class="login"><input value="0912 345 678" aria-label="Số điện thoại"><input type="password" value="matkhau123" aria-label="Mật khẩu"><button class="btn">Đăng nhập</button></div>
+    <div class="tok"><i></i>Đã đăng nhập · token <b>còn hạn ~21g40p</b></div>
+  </section>
+  <section>
+    <div class="lab">Khu sân</div>
+    <div class="chips"><span class="chip on">Tonkin</span><span class="chip">S1</span><span class="chip">S2</span><span class="chip">Masteri</span><span class="chip">MIK</span></div>
+  </section>
+  <section>
+    <div class="lab">Ngày chơi <em>Mở đặt lúc 08:30 ngày hôm trước</em></div>
+    <div class="grid7">
+      <div class="day">T2<b>27/10</b></div><div class="day on">T3<b>28/10</b></div><div class="day">T4<b>29/10</b></div><div class="day">T5<b>30/10</b></div><div class="day">T6<b>31/10</b></div><div class="day">T7<b>1/11</b></div><div class="day">CN<b>2/11</b></div>
+    </div>
+  </section>
+  <section>
+    <div class="lab">Giờ chơi <em>Chọn theo thứ tự ưu tiên</em></div>
+    <div class="grid7">
+      <div class="hr">06:00</div><div class="hr">08:00</div><div class="hr">10:00</div><div class="hr">14:00</div><div class="hr on">16:00<span class="rk">2</span></div><div class="hr on">18:00<span class="rk">1</span></div><div class="hr">20:00</div>
+    </div>
+  </section>
+  <div class="adv">▸ Nâng cao <span>Bù trễ mạng, số lần thử lại</span></div>
+  <div class="armed"><i></i>Đã hẹn · bắn lúc <b>08:30:00.7</b> hôm nay T2 27/10 → chơi <b>T3 28/10</b></div>
+  <div class="act"><button class="primary">Hẹn giờ đặt sân</button><button class="ghost">Huỷ lịch</button></div>
+</main>
+<aside class="wall">
+  <div class="frame"><div class="board">
+    <div class="top"><span>GOODMINTON · LỊCH ĐẶT SÂN</span><b>ĐÃ HẸN GIỜ</b></div>
+    <div class="clock">
+      <div><small>CÒN LẠI</small><div class="flaps"><span class="fl">1</span><span class="fl">1</span><span class="cn">:</span><span class="fl">4</span><span class="fl">2</span><span class="cn">:</span><span class="fl">1</span><span class="fl">8</span></div></div>
+      <div class="fire"><small>GIỜ BẮN</small><strong>BẮN LÚC 08:30:00.7 · 27/10</strong><span>CHƠI T3 28/10 · VINHOMES SMART CITY</span></div>
+    </div>
+    <div class="row head"><span>ƯU TIÊN</span><span>GIỜ</span><span>NGÀY</span><span>KHU</span><span>SÂN</span><span>TRẠNG THÁI</span></div>
+    <div class="row"><span class="w"><i>1</i></span><span class="w"><i>1</i><i>8</i><i>:</i><i>0</i><i>0</i><i>–</i><i>2</i><i>0</i><i>:</i><i>0</i><i>0</i></span><span class="w"><i>2</i><i>8</i><i>/</i><i>1</i><i>0</i></span><span class="w"><i>T</i><i>O</i><i>N</i><i>K</i><i>I</i><i>N</i></span><span class="w"><i>C</i><i>L</i><i>0</i><i>6</i></span><span class="w amb"><i>C</i><i>H</i><i>Ờ</i><i></i><i>B</i><i>Ắ</i><i>N</i><i></i></span></div>
+    <div class="row"><span class="w"><i>2</i></span><span class="w"><i>1</i><i>6</i><i>:</i><i>0</i><i>0</i><i>–</i><i>1</i><i>8</i><i>:</i><i>0</i><i>0</i></span><span class="w"><i>2</i><i>8</i><i>/</i><i>1</i><i>0</i></span><span class="w"><i>T</i><i>O</i><i>N</i><i>K</i><i>I</i><i>N</i></span><span class="w"><i>C</i><i>L</i><i>0</i><i>6</i></span><span class="w dim"><i>D</i><i>Ự</i><i></i><i>P</i><i>H</i><i>Ò</i><i>N</i><i>G</i></span></div>
+    <div class="row blank"><span class="w"><i></i></span><span class="w"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="w"><i></i><i></i><i></i><i></i><i></i></span><span class="w"><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="w"><i></i><i></i><i></i><i></i></span><span class="w"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+    <div class="row blank" style="border-bottom:0"><span class="w"><i></i></span><span class="w"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="w"><i></i><i></i><i></i><i></i><i></i></span><span class="w"><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="w"><i></i><i></i><i></i><i></i></span><span class="w"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+    <div class="legend">CHÚ GIẢI<span style="--c:var(--amber)">CHỜ BẮN</span><span style="--c:#B4B8BD">DỰ PHÒNG</span><span class="r" style="--c:var(--red)">HẾT CHỖ</span></div>
+  </div></div>
+  <div class="log">
+    <header>Nhật ký <span>Hôm nay · T2 27/10</span></header>
+    <ol>
+      <li><time>[08:11:52]</time>✓ Đăng nhập thành công · token còn hạn ~21g40p</li>
+      <li><time>[08:12:04]</time>↻ Đã đồng bộ giờ máy chủ · lệch +0.21s</li>
+      <li><time>[08:12:21]</time>✓ Đã chọn Tonkin · CL06 · ưu tiên 18:00, dự phòng 16:00</li>
+      <li class="now"><time>[08:12:30]</time>⏰ Đã hẹn giờ · Tonkin · 28/10 · 18:00 → 16:00</li>
+    </ol>
+  </div>
+</aside>
+</body>
+</html>

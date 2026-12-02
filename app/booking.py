@@ -1,25 +1,56 @@
 """Gửi request đặt sân + tạo hàm `attempt` cho sniper.
 
 Endpoint & body xác nhận qua mitmproxy — xem docs/api_notes.md mục 3.
-Field `cs` (chữ ký) được server BỎ QUA (đã kiểm chứng, mục 4b) nên gửi giá trị bất kỳ.
+Field `cs` tính đúng theo UtilityRepository.cs trong APK 1.6.0.
 """
 from __future__ import annotations
 
-import secrets
+import asyncio
 import time
 
 import httpx
 
 from .auth import Auth
-from .catalog import ApiError, BookingOption, Catalog
+from .catalog import (
+    ApiError, BookingOption, Catalog, KNOWN_CLASSIFY_IDS, KNOWN_PLACE_IDS, KNOWN_PLACE_UTILITY_IDS,
+    QUOTA_EXCEEDED_CODE, TimeFrame, booking_date_ms, court_rank, is_hard_api_error, slot_frame_guess,
+)
 from .config import Target
+from .checksum import booking_checksum
+from .booking_tokens import BookingTokenError, BookingTokenProvider
 from .sniper import AttemptResult
+
+# Mã lỗi nghiệp vụ mà retry KHÔNG bao giờ giúp được — phải dừng phiên ngay để không phí
+# ngân sách rate-limit (docs/api_notes.md):
+#   1102 = căn hộ đã hết hạn mức 1 sân/ngày (lỗi cấp tài khoản, thử lại vô nghĩa).
+ABNORMAL_CODE = 1321   # "thao tác bất thường" — book khi server chưa xử lý xong phễu
+HARD_STOP_CODES = {QUOTA_EXCEEDED_CODE, ABNORMAL_CODE}
+SOLD_OUT_CODE = 930    # "Tiện ích đã hết chỗ" — sân này đã có người lấy, thử sân khác
+NOT_OPEN_CODE = 1059   # API chưa mở (bắn sớm vài chục ms) — thử lại ngay
+# Rate-limit thật: 3 request / endpoint / 60s, bộ đếm riêng từng path (docs/api_notes.md 4c).
+ENDPOINT_LIMIT = 3
+# ticket-info: 5 lần trong ~60s không bị chặn (đo 2026-10-29, api_notes 4i) — cần dư cho các
+# lần "đón đầu" bị 1321 trước khi phễu thường chạy.
+TICKET_INFO_LIMIT = 5
+# ticket-info "đón đầu": gửi theo các mốc này (giây kể từ lúc gửi booking-time + places), KHÔNG
+# chờ chúng về, cho tới khi được 200 hoặc 2 lệnh xem đã về. Server chỉ cần đã XỬ LÝ xong 2 lệnh
+# xem: gửi sau 250/400ms -> 200, đặt được; gửi cùng lúc -> 1321 nhưng không làm hỏng phiên
+# (đo thật 2026-10-29, api_notes 4i). Lúc cao điểm 2 lệnh xem mất ~6,5s nên rải nhiều mốc.
+EARLY_TICKET_SCHEDULE = (0.2, 2.0, 4.0)
+# Book "nối đuôi": gửi book sau ticket-info chừng này giây, KHÔNG chờ ticket-info về (owner yêu cầu
+# 2026-12-02). Đo thật lúc vắng (docs/decisions.md A16a/A16b, M1): ticket-info gửi SAU khi 2 lệnh xem
+# đã về -> book qua 3/3; ticket-info đón đầu gửi khi 2 lệnh xem còn bay -> book 1321. Khớp cả 7 lần
+# thử: book qua <=> phản hồi book về SAU phản hồi ticket-info. Lúc 08:30 nhiều khả năng 1321 -> mất 1
+# lượt book; vì 1321 về trước ticket-info nên book lại lúc ticket-info về, không chậm hơn cách cũ.
+BOOK_PIPELINE_DELAY = 0.1
 
 
 class Booking:
-    def __init__(self, client: httpx.AsyncClient, auth: Auth):
+    def __init__(self, client: httpx.AsyncClient, auth: Auth,
+                 token_provider: BookingTokenProvider | None = None):
         self.client = client
         self.auth = auth
+        self.token_provider = token_provider
 
     async def book(self, opt: BookingOption) -> AttemptResult:
         """Gửi 1 request đặt cho 1 lựa chọn cụ thể."""
@@ -37,17 +68,31 @@ class Booking:
             "paymentMethod": None,
             "vinClubPoint": None,
             "deviceType": "ANDROID",
-            # cs: server không verify (docs mục 4b) — gửi 64-hex ngẫu nhiên cho giống app.
-            "cs": secrets.token_hex(32),
         }
-        resp = await self.client.post(
-            "/utility/v0/customer-utility/booking",
-            headers=self.auth.auth_headers(),
-            json=body,
-        )
+        body["cs"] = booking_checksum(body["bookingRequests"])
+        headers = self.auth.auth_headers()
+        if self.token_provider is not None:
+            try:
+                headers.update(await self.token_provider.get_headers())
+            except BookingTokenError as exc:
+                return AttemptResult(False, f"{opt.label}: {exc}", retryable=False)
+        try:
+            resp = await self.client.post(
+                "/utility/v0/customer-utility/booking",
+                headers=headers, json=body,
+            )
+        except httpx.RequestError:
+            return AttemptResult(
+                False, f"{opt.label}: mất kết nối khi đặt; chưa rõ kết quả, kiểm tra vé trong app trước khi thử lại",
+                retryable=False,
+            )
         return self._classify(resp, opt)
 
     def _classify(self, resp: httpx.Response, opt: BookingOption) -> AttemptResult:
+        if resp.headers.get("cf-mitigated") == "challenge":
+            return AttemptResult(False, f"{opt.label}: Cloudflare yêu cầu xác minh (HTTP {resp.status_code})", retryable=False)
+        if resp.status_code in {403, 429}:
+            return AttemptResult(False, f"{opt.label}: máy chủ chặn yêu cầu (HTTP {resp.status_code}), dừng phiên", retryable=False)
         try:
             j = resp.json()
         except Exception:
@@ -56,15 +101,53 @@ class Booking:
         # Thành công: có data.transactionId
         data = j.get("data")
         if resp.status_code == 200 and isinstance(data, dict) and data.get("transactionId"):
-            return AttemptResult(True, f"ĐẶT ĐƯỢC {opt.label} · transactionId={data['transactionId']}")
+            return AttemptResult(
+                True, f"ĐẶT ĐƯỢC {opt.label} · transactionId={data['transactionId']}",
+                transaction_id=data["transactionId"],
+            )
 
         code = j.get("code")
+        if isinstance(code, str) and code.isdigit():
+            code = int(code)
         msg = j.get("message") or ""
         # 401/token lỗi -> không retry được cho tới khi login lại
         if resp.status_code == 401:
-            return AttemptResult(False, f"{opt.label}: token hết hạn (401)", retryable=False)
+            return AttemptResult(False, f"{opt.label}: token hết hạn (401)", retryable=False, code=401)
+        # Lỗi cấp tài khoản (hết quota 1 sân/ngày...) -> retry vô nghĩa, dừng ngay để khỏi
+        # đốt ngân sách rate-limit.
+        if code in HARD_STOP_CODES:
+            return AttemptResult(False, f"{opt.label}: {msg} (code={code}) — dừng, không thử lại", retryable=False, code=code)
         # Còn lại (slot bị chiếm / hết chỗ / lỗi input) -> thử lựa chọn khác
-        return AttemptResult(False, f"{opt.label}: {msg} (code={code})", retryable=True)
+        return AttemptResult(False, f"{opt.label}: {msg} (code={code})", retryable=True, code=code)
+
+    async def cancel(self, booking_id: int) -> AttemptResult:
+        """Hủy 1 sân ĐÃ ĐẶT (theo bookingId, KHÔNG phải transactionId).
+
+        Bắt chước app: GET chi tiết rồi POST hủy với body `{"id": bookingId}`. Endpoint tên
+        `cancel-booking-with-otp` nhưng sân miễn phí (0đ) KHÔNG cần OTP — xác nhận 2026-10-27
+        bằng capture app thật: body `{"id": <bookingId>}` -> `{"code":"200","message":"Huỷ
+        tiện ích thành công"}`. Xem docs/api_notes.md."""
+        h = self.auth.auth_headers()
+        try:
+            # app xem chi tiết trước khi hủy (giữ cho giống luồng thật)
+            await self.client.get(f"/utility/v0/customer-utility/{booking_id}", headers=h)
+            resp = await self.client.post(
+                "/utility/v0/customer-utility/cancel-booking-with-otp",
+                headers=h, json={"id": booking_id},
+            )
+        except httpx.RequestError:
+            return AttemptResult(False, f"mất kết nối khi hủy #{booking_id}", retryable=False)
+        try:
+            j = resp.json()
+        except Exception:
+            return AttemptResult(False, f"hủy #{booking_id}: HTTP {resp.status_code} (không parse được)", retryable=False)
+        msg = j.get("message") or ""
+        if resp.status_code == 200 and (str(j.get("code")) == "200" or "thành công" in msg.lower()):
+            return AttemptResult(True, msg or f"Đã hủy #{booking_id}", transaction_id=booking_id)
+        return AttemptResult(
+            False, f"hủy #{booking_id} lỗi: {msg} (code={j.get('code')}, HTTP {resp.status_code})",
+            retryable=False,
+        )
 
 
 def make_attempt(booking: "Booking", options: list[BookingOption]):
@@ -81,74 +164,404 @@ def make_attempt(booking: "Booking", options: list[BookingOption]):
     return attempt
 
 
-def make_resolve_book_attempt(catalog: "Catalog", booking: "Booking", target: "Target", log=None):
-    """Attempt cho API mở theo giờ (8:30): mỗi phát tự resolve rồi đặt.
+def make_resolve_book_attempt(
+    catalog: "Catalog", booking: "Booking", target: "Target", log=None, book_budget: int = 3,
+    pipeline: bool = True,
+):
+    """Attempt cho API mở theo giờ (8:30): xem sân rồi đặt, theo đúng phễu của app.
 
-    - Nếu API chưa mở (code 1059) hoặc chưa có sân trống -> trả retryable để sniper bắn lại.
-    - Khi resolve được, cache lại danh sách placeId; các phát sau chỉ POST (nhanh). Nếu tất
-      cả bị chiếm -> xoá cache để resolve lại (trạng thái đổi).
-    - `target.court_codes` khác rỗng -> CHỈ thử đúng các sân đó (lọc trong resolve_options
-      qua tham số court_codes hiện chỉ SẮP ƯU TIÊN; ở đây lọc CỨNG để không thử sân khác,
-      giảm số lệnh POST khi 1 khu có nhiều sân — vd S1/S2/Masteri có 2 sân).
-    - `log`: callback tuỳ chọn (msg: str) -> None, ghi timing chi tiết từng bước để chẩn
-      đoán độ trễ (bài học từ lần fail 2026-07-10: log tổng hợp không đủ chi tiết).
+    TỐC ĐỘ (quan trọng lúc 08:30 cao điểm): mỗi round-trip có thể mất vài giây khi máy chủ
+    nghẽn, nên KHÔNG BAO GIỜ gọi lại một bước đã có kết quả:
+
+    - `booking-time` gọi ĐÚNG 1 lần mỗi phiên; kết quả (mọi khung giờ) giữ lại cho các sân
+      dự phòng. Chỉ gọi lại khi lần trước lỗi (vd 1059 do bắn sớm vài chục ms).
+    - Nhóm đầu (giờ #1 × khu đầu, cả hai có ID cố định): `places` gọi SONG SONG với
+      `booking-time` (ticket-info chỉ cần cả hai đã xong, thứ tự giữa chúng không quan trọng —
+      đặt thật thành công 2026-10-29, api_notes 4h). booking-time về mà khung giờ/ID lệch
+      dự đoán -> bỏ kết quả places đó, đi tuần tự như thường.
+    - ticket-info "đón đầu" cho sân đầu của nhóm đầu (ID cố định), theo EARLY_TICKET_SCHEDULE,
+      chồng lên thời gian chờ 2 lệnh xem; 200 -> book ngay. Bị 1321 hết các mốc -> đi phễu
+      thường. 2 lệnh xem về trước -> phễu thường ngay, nhưng sân trống trùng sân đoán thì chờ
+      lệnh đón đầu đang bay chứ không gửi lệnh mới (lúc nghẽn lệnh mới xếp hàng thêm 1,4–3,3s).
+    - Duyệt lần lượt nhóm (giờ × khu) theo ưu tiên; mỗi nhóm = 1 lệnh `places`
+      (classifies bỏ qua khi khu có trong KNOWN_CLASSIFY_IDS). Có mã sân ưu tiên thì bỏ luôn
+      khu không có sân nào khớp, khỏi tốn lệnh places.
+    - Khung giờ đã "xem" (places thành công hoặc ticket-info 200) -> các khu còn lại của khung
+      đó KHÔNG xem places nữa: dựng sân từ ID cố định rồi ticket-info -> book luôn. Gate của
+      server nhớ theo khung giờ, không theo khu (api_notes 4k). Đánh đổi: không biết trước sân
+      nào còn trống, sân đã kín tốn 1 lượt book (930).
+    - Mỗi sân: `ticket-info` (phễu bắt buộc) rồi `book` "nối đuôi" sau BOOK_PIPELINE_DELAY, không
+      chờ ticket-info về (`pipeline=True`; chỉ qua khi server xong ticket-info trước — xem
+      BOOK_PIPELINE_DELAY). Book nối đuôi bị 1321 -> tắt nối đuôi cả phiên, chờ ticket-info 200
+      rồi book lại (mất 1 lượt book). ticket-info lỗi -> không book. Bị 930 "hết chỗ" -> bỏ HẲN sân đó, sang sân/nhóm
+      kế ngay trong cùng phát (2026-10-29: phát 2 xem lại đúng sân đã mất, phí ~3s).
+    - Đếm riêng từng endpoint, không vượt giới hạn/60s (`book` theo `book_budget`).
+    - POST đặt mà kết quả không rõ (5xx/không đọc được) rồi phát sau gặp 1102 (hết hạn mức) ->
+      báo "có thể đã đặt được", không báo thua.
+    - `log`: callback (msg) -> None ghi timing từng bước để chẩn đoán độ trễ.
     """
-    state: dict = {"options": None}
+    limits = {"booking-time": ENDPOINT_LIMIT, "classifies": ENDPOINT_LIMIT, "places": ENDPOINT_LIMIT,
+              "ticket-info": TICKET_INFO_LIMIT, "book": book_budget}
+    area_lc = [a.lower() for a in (target.area_names or [])]
+    known_areas = bool(area_lc) and all(a in KNOWN_CLASSIFY_IDS for a in area_lc)
+    if target.court_codes and known_areas:
+        # Khu không có sân nào khớp mã sân ưu tiên -> khỏi xem (mỗi lệnh places ~vài giây lúc 08:30).
+        area_lc = [a for a in area_lc
+                   if any(court_rank(code, target.court_codes) is not None for _, code in KNOWN_PLACE_IDS[a])] \
+            or area_lc
+    state: dict = {
+        "frames": None,    # khung giờ từ booking-time, giữ suốt phiên
+        "groups": [],      # (khung giờ, classifyId | None) chưa xem places, theo thứ tự ưu tiên
+        "options": [],     # sân còn trống của nhóm đang thử; sân đầu = sân sắp đặt
+        "calls": dict.fromkeys(limits, 0),
+        "views": None,     # task booking-time ∥ places đang chạy nền trong lúc ticket-info đón đầu
+        "early_tried": False,
+        "early_ticket": None,  # ((placeId, timeConstraintId), task) ticket-info đón đầu còn đang bay
+        "pipeline": pipeline,  # book nối đuôi ticket-info; tắt sau lần đầu server trả 1321 cho kiểu này
+        "t0": None,        # lúc gọi attempt đầu tiên (≈ T-0) — log mốc T+ms cho từng bước
+        "tried": set(),    # (placeId, timeConstraintId) đã bị 930 — không thử lại
+        "viewed": set(),   # timeConstraintId server đã ghi nhận "đã xem" (gate ticket-info qua được)
+        "covered": set(),  # (timeConstraintId, classifyId) đã dựng sân từ ID cố định, khỏi xem places
+        "unsure": False,   # đã có 1 POST đặt không rõ kết quả
+    }
+
+    area_by_classify = {KNOWN_CLASSIFY_IDS[a]: a for a in area_lc} if known_areas else {}
+
+    class _OutOfBudget(Exception):
+        pass
 
     def _log(msg: str) -> None:
         if log:
-            log(msg)
+            t = f"  (T+{(time.perf_counter() - state['t0']) * 1000:.0f}ms)" if state["t0"] else ""
+            log(msg + t)
+
+    def _spend(endpoint: str) -> None:
+        if state["calls"][endpoint] >= limits[endpoint]:
+            raise _OutOfBudget(endpoint)
+        state["calls"][endpoint] += 1
+
+    def _blind_options(fr: TimeFrame, areas: list[str]) -> list[BookingOption]:
+        """Sân của `areas` trong khung `fr` dựng từ ID cố định, bỏ sân đã 930. Đánh dấu các
+        khu này đã xử lý để khỏi gọi places cho chúng nữa."""
+        out = []
+        for a in areas:
+            courts = list(KNOWN_PLACE_IDS.get(a, []))
+            if not courts or any(code not in KNOWN_PLACE_UTILITY_IDS for _, code in courts):
+                continue        # thiếu ID -> để places xem như thường
+            if target.court_codes:
+                courts = [pc for pc in courts if court_rank(pc[1], target.court_codes) is not None]
+                courts.sort(key=lambda pc: court_rank(pc[1], target.court_codes))
+            state["covered"].add((fr.time_constraint_id, KNOWN_CLASSIFY_IDS[a]))
+            out += [BookingOption(booking_date_ms(target.date), place_id, fr.time_constraint_id,
+                                  target.utility_id, f"{fr.label} · {code}",
+                                  place_utility_id=KNOWN_PLACE_UTILITY_IDS[code])
+                    for place_id, code in courts if (place_id, fr.time_constraint_id) not in state["tried"]]
+        return out
+
+    async def _next_group_options() -> list[BookingOption] | None:
+        """Sân trống của nhóm (giờ × khu) kế tiếp theo ưu tiên. None = đã hết nhóm để thử."""
+        if state["frames"] is None:
+            # Nhóm đầu đoán trước được (giờ #1 + mọi khu đều có ID cố định) -> places song song.
+            guess = slot_frame_guess(target.date, target.want_hours[0]) \
+                if known_areas and target.date and target.want_hours else None
+            parallel = guess is not None
+            _spend("booking-time")
+            if parallel:
+                _spend("places")
+            t0 = time.perf_counter()
+            frames_call = catalog.wanted_frames(target.utility_id, target.date, target.want_hours or None)
+            if parallel:
+                frames, early = await asyncio.gather(
+                    frames_call,
+                    catalog.frame_options(target.utility_id, target.date, guess,
+                                          KNOWN_CLASSIFY_IDS[area_lc[0]], target.court_codes or None),
+                    return_exceptions=True,
+                )
+                if isinstance(frames, BaseException):
+                    raise frames
+            else:
+                frames, early = await frames_call, None
+            state["frames"] = frames
+            state["groups"] = [(fr, None) for fr in frames]
+            _log(f"    ↳ booking-time{' ∥ places' if parallel else ''} {(time.perf_counter()-t0)*1000:.0f}ms: "
+                 f"{len(frames)} khung giờ còn chỗ")
+            if parallel:
+                first = frames[0] if frames else None
+                matched = first is not None and (first.time_constraint_id, first.from_time) == \
+                    (guess.time_constraint_id, guess.from_time)
+                if isinstance(early, BaseException):
+                    _log(f"    ↳ places song song lỗi: {early!r} — xem lại tuần tự")
+                elif not matched:
+                    _log("    ↳ khung #1 đã đầy hoặc ID lệch dự đoán — bỏ kết quả places song song")
+                else:
+                    # Nhóm (khung #1, khu đầu) đã xem xong: bỏ khỏi hàng chờ, các khu còn lại giữ nguyên.
+                    state["viewed"].add(first.time_constraint_id)
+                    state["groups"][0:1] = [(first, KNOWN_CLASSIFY_IDS[a]) for a in area_lc[1:]]
+                    _log(f"    ↳ places {first.label} (song song): {len(early)} sân trống thật"
+                         f"{' · ' + ', '.join(o.label for o in early) if early else ''}")
+                    if early:
+                        return early
+        while state["groups"]:
+            fr, classify_id = state["groups"][0]
+            try:
+                if classify_id is None:
+                    if known_areas:
+                        ids = [KNOWN_CLASSIFY_IDS[a] for a in area_lc]
+                    else:
+                        _spend("classifies")
+                        ids = await catalog.classify_ids_for(target.utility_id, fr, target.area_names or None)
+                    state["groups"][0:1] = [(fr, i) for i in ids]
+                    continue
+                if (fr.time_constraint_id, classify_id) in state["covered"]:
+                    state["groups"].pop(0)      # đã thử bằng ID cố định
+                    continue
+                area = area_by_classify.get(classify_id)
+                if area and fr.time_constraint_id in state["viewed"]:
+                    state["groups"].pop(0)
+                    opts = _blind_options(fr, [area])
+                    _log(f"    ↳ {fr.label} khu {area}: khung đã xem -> thử thẳng "
+                         f"{', '.join(o.label for o in opts) or 'không còn sân'} (bỏ places)")
+                    if opts:
+                        return opts
+                    continue
+                _spend("places")
+                t0 = time.perf_counter()
+                opts = await catalog.frame_options(target.utility_id, target.date, fr, classify_id,
+                                                   target.court_codes or None)
+            except ApiError as e:
+                if is_hard_api_error(e):
+                    raise          # giữ nhóm lại: lỗi cấp phiên, phát sau thử lại từ đây
+                state["groups"].pop(0)
+                _log(f"    ↳ bỏ qua {fr.label}: {e.message} (code={e.code})")
+                continue
+            state["groups"].pop(0)
+            state["viewed"].add(fr.time_constraint_id)
+            _log(f"    ↳ places {fr.label} {(time.perf_counter()-t0)*1000:.0f}ms: "
+                 f"{len(opts)} sân trống thật{' · ' + ', '.join(o.label for o in opts) if opts else ''}")
+            if opts:
+                return opts
+        return None
+
+    async def _ticket_info(opt: BookingOption, label: str) -> bool:
+        """ticket-info cho slot — call "bằng chứng đã xem slot" server bắt buộc trước book
+        (thiếu -> 1321, api_notes 4·0). total-point app có gọi nhưng server không bắt buộc."""
+        _spend("ticket-info")
+        t0 = time.perf_counter()
+        try:
+            await catalog.ticket_info(opt.booking_date_ms, opt.place_utility_id, opt.time_constraint_id)
+        except ApiError as e:
+            _log(f"    ↳ ticket-info{label} {opt.label} {(time.perf_counter()-t0)*1000:.0f}ms: "
+                 f"{e.message} (code={e.code})")
+            if e.status == 401:
+                raise
+            return False
+        _log(f"    ↳ ticket-info{label} {opt.label} {(time.perf_counter()-t0)*1000:.0f}ms")
+        state["viewed"].add(opt.time_constraint_id)
+        return True
+
+    async def _pipelined(opt: BookingOption, ticket: asyncio.Task,
+                         views: asyncio.Task | None = None) -> AttemptResult | None:
+        """Book nối đuôi lệnh ticket-info `ticket` (đã gửi): sau BOOK_PIPELINE_DELAY nó chưa về
+        thì gửi book luôn, không chờ. Book bị 1321 -> tắt nối đuôi cho cả phiên, chờ ticket-info:
+        200 thì book lại ngay. None = ticket-info không qua (hoặc 2 lệnh xem `views` đã lỗi: khỏi
+        book, phễu thường xử lý lỗi đó — vd 1059 bắn sớm thì thử lại sau 0,3s)."""
+        def _drop(t: asyncio.Task) -> None:     # bỏ rơi task, không cảnh báo lỗi chưa đọc
+            t.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+        def _failed(t: asyncio.Task | None) -> bool:
+            return t is not None and t.done() and (t.cancelled() or t.exception() is not None)
+
+        done, _ = await asyncio.wait({ticket}, timeout=BOOK_PIPELINE_DELAY)
+        if done:
+            return await _book(opt) if ticket.result() else None
+        if _failed(views):
+            _drop(ticket)
+            return None
+        last = await _book(opt, " nối đuôi")
+        if last.code == NOT_OPEN_CODE:
+            # Bắn sớm: book đã tốn 1 lượt -> phát sau không nối đuôi nữa, giữ lượt cho sân thật.
+            state["pipeline"] = False
+            _drop(ticket)
+            raise ApiError(400, NOT_OPEN_CODE, "API chưa mở")    # -> attempt: thử lại sau 0,3s
+        if last.code != ABNORMAL_CODE:
+            if not ticket.done():
+                _drop(ticket)
+            return last
+        state["pipeline"] = False
+        _log("    ↳ book nối đuôi bị 1321 (server xét book trước khi xong ticket-info) -> tắt nối "
+             "đuôi, chờ ticket-info rồi book lại")
+        if views is not None and not views.done():
+            await asyncio.wait({ticket, views}, return_when=asyncio.FIRST_COMPLETED)
+        if not ticket.done() and _failed(views):
+            # 2 lệnh xem lỗi trước khi ticket-info về (vd 1059) -> khỏi chờ ticket-info.
+            _drop(ticket)
+            return None
+        return await _book(opt) if await ticket else None
+
+    async def _ticket_and_book(opt: BookingOption) -> AttemptResult | None:
+        """ticket-info rồi book cho `opt`. Lệnh đón đầu cho ĐÚNG sân này còn đang bay -> dùng nó,
+        không gửi lệnh mới: lúc nghẽn lệnh gửi sau phải xếp hàng (30/10 lệnh đón đầu về 200 ở
+        T+1,5s, lệnh gửi lại về ở T+4,8s — reviews/2026-12-02). None = ticket-info không qua."""
+        pending, state["early_ticket"] = state["early_ticket"], None
+        if pending is not None and pending[0] == (opt.place_id, opt.time_constraint_id):
+            # (chỉ xảy ra khi đã tắt nối đuôi: lúc bật, lệnh đón đầu luôn đi kèm book)
+            _log(f"    ↳ dùng ticket-info đón đầu đang bay cho {opt.label} (không gửi lệnh mới)")
+            try:
+                if await pending[1]:
+                    return await _book(opt)
+            except httpx.RequestError:
+                pass
+            # lệnh đón đầu lỗi / mất kết nối -> gửi lệnh mới như thường
+        ticket = asyncio.create_task(_ticket_info(opt, ""))
+        if state["pipeline"]:
+            return await _pipelined(opt, ticket)
+        return await _book(opt) if await ticket else None
+
+    async def _book(opt: BookingOption, how: str = "") -> AttemptResult:
+        _spend("book")
+        t0 = time.perf_counter()
+        last = await booking.book(opt)
+        if last.code == QUOTA_EXCEEDED_CODE and state["unsure"]:
+            last = AttemptResult(
+                False, "HẾT HẠN MỨC ngay sau một lệnh đặt không rõ kết quả — RẤT CÓ THỂ ĐÃ ĐẶT ĐƯỢC "
+                       "ở phát trước, kiểm tra vé trong app Vinhomes", retryable=False, code=last.code)
+        elif not last.success and last.code is None and last.retryable:
+            state["unsure"] = True      # 5xx/không đọc được: server có thể đã ghi nhận
+        _log(f"    ↳ book{how} {opt.label} [{state['calls']['book']}/{book_budget}] "
+             f"({(time.perf_counter()-t0)*1000:.0f}ms): {last.message}")
+        return last
+
+    def _early_option() -> BookingOption | None:
+        """Sân đầu tiên của nhóm đầu, dựng hoàn toàn từ ID cố định (không cần places)."""
+        guess = slot_frame_guess(target.date, target.want_hours[0]) \
+            if known_areas and target.date and target.want_hours else None
+        courts = list(KNOWN_PLACE_IDS.get(area_lc[0], [])) if guess else []
+        if target.court_codes:
+            courts = [pc for pc in courts if court_rank(pc[1], target.court_codes) is not None]
+            courts.sort(key=lambda pc: court_rank(pc[1], target.court_codes))
+        if not courts or courts[0][1] not in KNOWN_PLACE_UTILITY_IDS:
+            return None
+        place_id, code = courts[0]
+        return BookingOption(booking_date_ms(target.date), place_id, guess.time_constraint_id,
+                             target.utility_id, f"{guess.label} · {code}",
+                             place_utility_id=KNOWN_PLACE_UTILITY_IDS[code])
+
+    async def _early_book() -> AttemptResult | None:
+        """booking-time ∥ places chạy nền; ticket-info đón đầu theo EARLY_TICKET_SCHEDULE rồi
+        book ngay khi được 200. Trả kết quả book nếu xong việc, None = đi phễu thường."""
+        state["early_tried"] = True
+        opt = _early_option()
+        if opt is None:
+            return None
+        views = asyncio.create_task(_next_group_options())
+        views.add_done_callback(lambda t: t.cancelled() or t.exception())   # không cảnh báo lỗi bỏ rơi
+        state["views"] = views
+        start = time.perf_counter()
+        for at in EARLY_TICKET_SCHEDULE:
+            wait = at - (time.perf_counter() - start)
+            if wait > 0:
+                await asyncio.wait({views}, timeout=wait)
+            if views.done() or state["calls"]["ticket-info"] >= limits["ticket-info"] - 1:
+                return None     # 2 lệnh xem đã về -> phễu thường ngay; chừa 1 ticket-info cho nó
+            ticket = asyncio.create_task(_ticket_info(opt, " đón đầu"))
+            if state["pipeline"]:
+                last = await _pipelined(opt, ticket, views)     # book đi cùng -> khỏi chờ 2 lệnh xem
+                if last is None:
+                    continue        # ticket-info đón đầu không qua -> mốc kế / phễu thường
+            else:
+                await asyncio.wait({ticket, views}, return_when=asyncio.FIRST_COMPLETED)
+                if not ticket.done():
+                    # 2 lệnh xem về trước -> phễu thường ngay, nhưng GIỮ lệnh đón đầu: sân trống
+                    # trùng sân đoán thì phễu thường dùng nó thay vì gửi lệnh mới (_ticket_and_book).
+                    ticket.add_done_callback(lambda t: t.cancelled() or t.exception())
+                    state["early_ticket"] = ((opt.place_id, opt.time_constraint_id), ticket)
+                    return None
+                if not ticket.result():
+                    continue
+                last = await _book(opt)
+            if last.code == SOLD_OUT_CODE:
+                state["tried"].add((opt.place_id, opt.time_constraint_id))
+                if views.done() and not views.cancelled() and views.exception() is None:
+                    # 2 lệnh xem đã về: dùng kết quả thật, KHÔNG nhảy mù vào sân places vừa báo kín
+                    # (14:44 ngày 2/12: nhảy mù CL09 đã kín, hết lượt book trước sân trống CL07).
+                    _log("    ↳ sân này đã có người lấy -> dùng kết quả xem sân vừa về")
+                    return None
+                # ticket-info đón đầu đã gửi = server sắp ghi nhận khung này -> thử ngay các sân khác
+                # cùng khung bằng ID cố định, không chờ 2 lệnh xem về (lúc nghẽn: vài giây).
+                blind = _blind_options(slot_frame_guess(target.date, target.want_hours[0]), area_lc)
+                if blind:
+                    state["options"] = blind
+                    _log(f"    ↳ sân này đã có người lấy -> thử ngay cùng khung: "
+                         f"{', '.join(o.label for o in blind)}")
+                else:
+                    _log("    ↳ sân này đã có người lấy -> chờ kết quả xem sân để sang lựa chọn kế")
+                return None
+            return last
+        return None
 
     async def attempt(_i: int) -> AttemptResult:
-        if not state["options"]:
-            t0 = time.perf_counter()
-
-            # Đường NHANH (0 lệnh API): dùng mapping cố định nếu biết đủ giờ + khu.
-            fast = None
-            if target.want_hours and target.area_names:
-                fast = catalog.resolve_options_fast(
-                    target.utility_id, target.date,
-                    target.want_hours, target.area_names, target.court_codes or None,
-                )
-
-            if fast is not None:
-                dt = (time.perf_counter() - t0) * 1000
-                _log(f"    ↳ resolve NHANH (0 API call, {dt:.1f}ms): {len(fast)} lựa chọn (mapping cố định)")
-                opts = fast
-            else:
-                try:
-                    opts = await catalog.resolve_options(
-                        target.utility_id, target.date,
-                        target.want_hours or None, target.court_codes or None,
-                        target.area_names or None,
-                    )
-                except ApiError as e:
-                    dt = (time.perf_counter() - t0) * 1000
-                    _log(f"    ↳ resolve lỗi sau {dt:.0f}ms: {e.message} (code={e.code})")
-                    # 1059 = ngoài khung giờ (API chưa mở) -> cứ retry tới khi mở.
-                    return AttemptResult(False, f"chưa mở/resolve lỗi: {e.message} (code={e.code})", retryable=True)
-                dt = (time.perf_counter() - t0) * 1000
-                if target.court_codes:
-                    before = len(opts)
-                    opts = [o for o in opts if any(c in o.label for c in target.court_codes)]
-                    _log(f"    ↳ resolve (cham, goi API) {dt:.0f}ms: {before} lựa chọn -> lọc còn {len(opts)} (chỉ sân: {target.court_codes})")
+        if state["t0"] is None:
+            state["t0"] = time.perf_counter()
+        try:
+            if state["frames"] is None and not state["early_tried"] and not state["options"]:
+                early = await _early_book()
+                if early is not None:
+                    return early
+            while True:
+                if not state["options"]:
+                    if state["views"] is not None:
+                        task, state["views"] = state["views"], None
+                        opts = await task
+                    else:
+                        opts = await _next_group_options()
+                    if opts:
+                        opts = [o for o in opts if (o.place_id, o.time_constraint_id) not in state["tried"]]
+                        if not opts:
+                            continue       # nhóm này chỉ còn sân đã mất -> nhóm kế
+                    if opts is None:
+                        return AttemptResult(
+                            False, "hết sân trống khớp tiêu chí (đã thử mọi giờ/khu đã chọn)",
+                            retryable=False,
+                        )
+                    state["options"] = opts
+                opt = state["options"][0]
+                if not opt.place_utility_id:
+                    _log("    ↳ ⚠️ thiếu placeUtilityId — không gọi được ticket-info, RỦI RO 1321")
+                    last = await _book(opt)
                 else:
-                    _log(f"    ↳ resolve (cham, goi API) {dt:.0f}ms: {len(opts)} lựa chọn")
-
-            if not opts:
-                return AttemptResult(False, "chưa có sân trống khớp tiêu chí", retryable=True)
-            state["options"] = opts
-
-        last = AttemptResult(False, "?", retryable=True)
-        for opt in state["options"]:
-            t0 = time.perf_counter()
-            last = await booking.book(opt)
-            dt = (time.perf_counter() - t0) * 1000
-            _log(f"    ↳ book {opt.label} ({dt:.0f}ms): {last.message}")
-            if last.success or not last.retryable:
-                return last
-        # tất cả lựa chọn cache bị chiếm -> resolve lại lần sau
-        state["options"] = None
-        return last
+                    last = await _ticket_and_book(opt)
+                    if last is None:
+                        # ticket-info không qua -> không book (chắc chắn 1321) -> thử lại sau.
+                        return AttemptResult(False, f"ticket-info {opt.label} chưa qua — thử lại",
+                                             retryable=True, retry_after=0.3)
+                if last.success or not last.retryable:
+                    return last
+                if last.code == SOLD_OUT_CODE:
+                    state["tried"].add((opt.place_id, opt.time_constraint_id))
+                    state["options"].pop(0)
+                    _log("    ↳ sân này đã có người lấy -> sang lựa chọn kế, không xem lại sân vừa mất")
+                    continue
+                return last     # lỗi tạm: giữ sân này, sniper thử lại sau burst_interval
+        except _OutOfBudget as exc:
+            endpoint = exc.args[0]
+            _log(f"    ↳ đã dùng hết {limits[endpoint]} lệnh {endpoint}/60s (rate-limit) — dừng.")
+            return AttemptResult(
+                False, f"hết ngân sách {endpoint} ({limits[endpoint]}/60s), dừng để né rate-limit",
+                retryable=False,
+            )
+        except ApiError as e:
+            if e.status == 401:
+                return AttemptResult(False, "token bị hủy/hết hạn (401) — cần đăng nhập lại",
+                                     retryable=False, code=401)
+            if e.code == NOT_OPEN_CODE:
+                state["views"] = None
+                state["early_ticket"] = None
+                state["early_tried"] = False    # phát sau (lúc API đã mở) vẫn được đón đầu
+                return AttemptResult(False, "API chưa mở (code=1059), thử lại ngay", retryable=True,
+                                     code=e.code, retry_after=0.3)
+            return AttemptResult(
+                False, f"resolve lỗi: {e.message} (code={e.code})",
+                retryable=e.code not in HARD_STOP_CODES, code=e.code,
+            )
 
     return attempt

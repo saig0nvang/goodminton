@@ -1,4 +1,4 @@
-# STATE.md — Trạng thái tiến trình & cách khôi phục (cập nhật 2026-07-05)
+# STATE.md — Trạng thái tiến trình & cách khôi phục (cập nhật 2026-10-26)
 
 Tài liệu này để **tiếp tục nhanh ở phiên sau** mà không phải dựng lại từ đầu.
 
@@ -6,23 +6,50 @@ Tài liệu này để **tiếp tục nhanh ở phiên sau** mà không phải d
 
 ## Tổng quan: tool đang ở đâu
 
-Tool **đã hoàn thiện code + test thật thành công** ở mọi bước TRỪ phát đặt sân thật cuối
-cùng (bị chặn vì tài khoản đã hết quota 1 sân/ngày hôm nay). Xem [README.md](../README.md)
-và [api_notes.md](api_notes.md) để biết chi tiết.
+✅ **TOOL ĐẶT ĐƯỢC SÂN QUA API THUẦN (2026-10-27).** Nguyên nhân 1321 đã giải: **thiếu phễu
+`ticket-info` + `total-point` trước khi POST đặt**. Fix đã tích hợp vào `catalog.py` +
+`booking.py::make_resolve_book_attempt` (gọi phễu trước mỗi `book`). Xác minh end-to-end bằng
+chính code sniper: đặt được txn 5604120 (get-by-transaction = status R). Không cần app/Frida/
+token reCAPTCHA/AppCheck/fingerprint. Chi tiết: [api_notes.md](api_notes.md) mục 4·0.
+
+Đã LOẠI dứt khoát: `cs` (khớp byte app), TLS fingerprint (JA3 khớp vẫn 1321), reCAPTCHA/App
+Check (app không gửi), login/session (request giống hệt). Thủ phạm duy nhất = phễu.
+
+Cấu hình thật: `mode=http`, `transport=dart`, `booking_tokens=none`, `open_time=08:30`,
+`auto_schedule=on`. ⚠️ Giữ target HẸP (1 giờ + khu cụ thể) để không trip rate-limit lúc
+resolve (xem api_notes 4·0). Code `mode="ui"` (`app/ui_driver.py`,`app/ui_booking.py`) còn đó
+nhưng KHÔNG dùng (fix thuần API đã đủ).
 
 Đã chứng minh với server thật `https://vh.vinhomes.vn/api/vhr`:
 - ✅ Login (`auth.py`), lấy sân + khung giờ (`catalog.py`)
-- ✅ Server **KHÔNG kiểm field chữ ký `cs`** (bỏ hẳn field vẫn xử lý) → không cần reverse-engineer
+- ✅ Khôi phục `UtilityRepository.cs` từ APK 1.6.0 — dịch ngược `0x15083d0`/`0x15085b0`
+  khớp từng bước với `app/checksum.py` + 1 vector capture → `cs` ĐÚNG, không phải thủ phạm.
 - ✅ Dry-run pipeline sniper end-to-end (login → đo offset → resolve → bắn T-0)
-- ⏳ **Chưa test:** phát POST `customer-utility/booking` thành công thật (cần ngày còn quota)
+- ✅ Đường UI test thật trên emulator: prestage về Danh sách tiện ích, tap 'Sân cầu lông',
+  nhận diện đúng chặn 08:30–17:30 → retryable. 3 màn giữa (ngày/giờ/sân) chốt selector LIVE
+  trong khung 08:30–17:30 (sáng mai) vì app chặn vào ngoài giờ.
+- ❗ Đặt thật bằng tool CHƯA chạy được 1 lần trọn vẹn (quota 1 sân/ngày đã dùng cho 27/10).
+- ✅ Lớp kết nối BoringSSL qua `curl_cffi` tới được JSON API; Python/OpenSSL bị Cloudflare
+  challenge ở đường dẫn booking trong lần kiểm tra 2026-10-26.
+- ✅ Phiên đăng nhập lưu mã hoá `.session.enc`; `/api/preflight` chỉ đọc sân theo cấu hình.
+
+Môi trường hiện tại là Linux. Android CLI, REA, SDK, emulator và đầu ra phân tích ở
+`.local-tools/` và `.analysis/` (đều bỏ qua trong git). Các bước Windows bên dưới là
+ghi chép của môi trường cũ. Emulator API 30 đang được thử với software emulation vì
+máy chưa có `/dev/kvm`; cần kiểm tra độ ổn định trước khi dùng cho luồng vận hành.
 
 ---
 
 ## Việc còn lại
 
+0. ⚠️ **BÀI HỌC 2026-07-11:** đường đút mã cứng (`resolve_options_fast`) bị **930 "hết chỗ"
+   OAN** cho 18:00 dù slot còn trống (đặt tay qua app OK ngay sau). Đã bật mặc định
+   `live_resolve=True` → lúc bắn gọi `booking-time+places` lấy ID + trạng thái trống THẬT.
+   Xem api_notes.md mục 4f. Lần test tới PHẢI chạy với `live_resolve=True`.
 1. **Test đặt thật** khi tài khoản còn quota (ngày chưa đặt sân nào): cấu hình mục tiêu +
-   giờ bắn trên Web UI → START → xác nhận đặt được.
-2. **Xác nhận thời điểm slot ngày mai "mở"** để đặt `fire_at` (giả thuyết: 8:30 sáng).
+   giờ bắn trên Web UI → START → xác nhận đặt được (với resolve live).
+2. ✅ **ĐÃ XÁC NHẬN (2026-07-23):** slot ngày mai mở đúng **8:30 sáng** — `open_time=08:30`
+   mặc định là chính xác. Mục tiêu người dùng: khu **Tonkin** (1 sân, VHSMC_CL06).
 
 ---
 

@@ -47,6 +47,18 @@ KNOWN_PLACE_IDS: dict[str, list[tuple[int, str]]] = {
     "mik": [(1370, "VHSMC_CL05")],
 }
 
+# placeUtilityId cố định theo từng SÂN (code) — đo thật 2026-10-27, không đổi theo ngày.
+# Cần cho ticket-info "đón đầu" (booking.make_resolve_book_attempt) gửi trước khi `places` trả
+# về. Thiếu sân nào -> sân đó không đón đầu được, vẫn đi phễu thường (an toàn nếu Vinhomes
+# thêm sân mới).
+KNOWN_PLACE_UTILITY_IDS: dict[str, int] = {
+    "VHSMC_CL06": 652,                       # Tonkin
+    "VHSMC_CL10": 648, "VHSMC_CL09": 649,    # S1
+    "VHSMC_CL08": 650, "VHSMC_CL07": 651,    # S2
+    "VHSMC_CL04": 1503, "VHSMC_CL03": 1504,  # Masteri
+    "VHSMC_CL05": 1345,                       # MIK
+}
+
 # Mã lỗi nghiệp vụ đã gặp (docs/api_notes.md)
 QUOTA_EXCEEDED_CODE = 1102     # "Căn hộ đã hết hạn mức đăng ký tiện ích cho phép."
 
@@ -59,6 +71,11 @@ class ApiError(Exception):
         self.message = message
 
 
+def is_hard_api_error(e: ApiError) -> bool:
+    """Lỗi cấp tài khoản/phiên (không riêng một khung giờ) -> thử khung khác cũng vô ích."""
+    return e.code in {QUOTA_EXCEEDED_CODE, 1321, 1059} or e.status in {401, 403, 429}
+
+
 def booking_date_ms(date_str: str) -> int:
     """YYYY-MM-DD -> epoch ms tại 12:00 trưa GMT+7 của ngày đó.
 
@@ -68,6 +85,30 @@ def booking_date_ms(date_str: str) -> int:
     y, m, d = (int(x) for x in date_str.split("-"))
     dt = datetime(y, m, d, 12, 0, 0, tzinfo=VN_TZ)
     return int(dt.timestamp() * 1000)
+
+
+def court_rank(code: str, wanted: list[str]) -> int | None:
+    """Vị trí ưu tiên của sân `code` trong danh sách mã sân người dùng nhập, None = không khớp.
+    Không phân biệt hoa/thường và chấp nhận viết tắt: "cl06" khớp "VHSMC_CL06"."""
+    code = (code or "").upper()
+    for i, w in enumerate(wanted):
+        w = w.strip().upper()
+        if w and (code == w or code.endswith("_" + w)):
+            return i
+    return None
+
+
+def slot_frame_guess(date_str: str, hour: str) -> "TimeFrame | None":
+    """Khung giờ dựng từ ID cố định (KNOWN_TIME_CONSTRAINT_IDS) — để gọi `places` ngay, song
+    song với `booking-time`, không chờ nó trả về. None nếu giờ chưa có trong mapping."""
+    tc_id = KNOWN_TIME_CONSTRAINT_IDS.get(hour)
+    if tc_id is None:
+        return None
+    y, m, d = (int(x) for x in date_str.split("-"))
+    hh, mm = (int(x) for x in hour.split(":"))
+    start = int(datetime(y, m, d, hh, mm, tzinfo=VN_TZ).timestamp() * 1000)
+    hours = 1 if hour == "20:00" else 2     # khung cuối ngày chỉ 20:00-21:00
+    return TimeFrame(tc_id, start, start + hours * 3600 * 1000, False)
 
 
 def hhmm(ms: int) -> str:
@@ -120,6 +161,9 @@ class BookingOption:
     time_constraint_id: int
     utility_id: int
     label: str          # mô tả người đọc: "14:00-16:00 · VHSMC_CL03"
+    # placeUtilityId (khác placeId) — cần cho call ticket-info trong "phễu" trước khi đặt.
+    # 0 = chưa biết -> sẽ bỏ ticket-info (rủi ro 1321).
+    place_utility_id: int = 0
 
 
 class Catalog:
@@ -132,9 +176,12 @@ class Catalog:
         if resp.status_code != 200:
             try:
                 j = resp.json()
-                raise ApiError(resp.status_code, j.get("code"), j.get("message") or "")
             except ValueError:
                 raise ApiError(resp.status_code, None, resp.text[:200])
+            code = j.get("code")
+            if isinstance(code, str) and code.isdigit():
+                code = int(code)            # server có lúc trả mã dạng chuỗi
+            raise ApiError(resp.status_code, code, j.get("message") or "")
         return resp.json()["data"]
 
     async def list_facilities(self) -> list[Facility]:
@@ -189,48 +236,53 @@ class Catalog:
             for it in items
         ]
 
-    def resolve_options_fast(
-        self,
-        utility_id: int,
-        date_str: str,
-        want_hours: list[str],
-        area_names: list[str],
-        court_codes: list[str] | None = None,
-    ) -> list[BookingOption] | None:
-        """Resolve HOÀN TOÀN KHÔNG GỌI API — dùng mapping cố định đã đo thật (classifyId,
-        timeConstraintId, placeId đều không đổi theo ngày, xem docs/api_notes.md mục 4b/4e).
+    async def wanted_frames(self, utility_id: int, date_str: str,
+                            want_hours: list[str] | None = None) -> list[TimeFrame]:
+        """1 lệnh booking-time: các khung giờ còn chỗ, xếp theo thứ tự ưu tiên want_hours."""
+        frames = await self.time_frames(utility_id, booking_date_ms(date_str))
+        if want_hours:
+            order = {h: i for i, h in enumerate(want_hours)}
+            frames = [f for f in frames if hhmm(f.from_time) in order]
+            frames.sort(key=lambda f: order[hhmm(f.from_time)])
+        return [f for f in frames if not f.is_full]
 
-        Trả về None nếu want_hours/area_names có giá trị KHÔNG nằm trong mapping đã biết
-        (khi đó gọi resolve_options() bản đầy đủ như cũ để an toàn — có thể Vinhomes thêm
-        khu/giờ mới chưa cập nhật vào KNOWN_*).
+    async def classify_ids_for(self, utility_id: int, frame: TimeFrame,
+                               area_names: list[str] | None = None) -> list[int]:
+        """Các khu (classifyId) cần xem trong một khung giờ.
 
-        Đây là đường NHANH NHẤT: bỏ qua booking-time + classifies + places, đi thẳng vào
-        book() — chỉ còn ĐÚNG 1 lệnh gọi API (đặt sân) trong toàn bộ đường găng lúc bắn.
-        Đánh đổi: không biết trước sân có trống hay không (places bị bỏ qua) — nhưng bản
-        thân book() vẫn trả lỗi "hết chỗ" bình thường nếu vậy, không mất gì.
-        """
-        area_lc = [a.lower() for a in area_names]
-        if not all(a in KNOWN_TIME_CONSTRAINT_IDS for a in want_hours):
-            return None
-        if not all(a in KNOWN_PLACE_IDS for a in area_lc):
-            return None
+        Tối ưu tốc độ: nếu MỌI khu yêu cầu đều có classifyId đã biết trước (cố định, xác
+        nhận qua nhiều khung giờ khác nhau) -> BỎ QUA bước gọi API `classifies`, đi thẳng
+        tới `places`. Giảm 1 round-trip mạng trong đường găng lúc bắn."""
+        area_lc = [a.lower() for a in (area_names or [])]
+        if area_lc:
+            ids = [KNOWN_CLASSIFY_IDS.get(a) for a in area_lc]
+            if all(i is not None for i in ids):
+                return ids  # type: ignore[return-value]
+        cls_list = await self.classifies(utility_id, frame.time_constraint_id, frame.from_time)
+        return [
+            cl.classify_id for cl in cls_list
+            if not cl.is_full and (not area_lc or any(a in (cl.name or "").lower() for a in area_lc))
+        ]
 
+    async def frame_options(self, utility_id: int, date_str: str, frame: TimeFrame, classify_id: int,
+                            court_codes: list[str] | None = None) -> list[BookingOption]:
+        """1 lệnh places: các sân còn trống của một khu trong một khung giờ. Có `court_codes` thì
+        CHỈ giữ sân khớp, xếp theo thứ tự ưu tiên đã nhập."""
+        places = await self.places(utility_id, classify_id, frame.time_constraint_id, frame.from_time)
+        avail = [p for p in places if not p.is_full]
+        if court_codes:
+            avail = [p for p in avail if court_rank(p.code, court_codes) is not None]
+            avail.sort(key=lambda p: court_rank(p.code, court_codes))
         bdate = booking_date_ms(date_str)
-        options: list[BookingOption] = []
-        for hour in want_hours:
-            tc_id = KNOWN_TIME_CONSTRAINT_IDS[hour]
-            for area in area_lc:
-                places = list(KNOWN_PLACE_IDS[area])
-                if court_codes:
-                    pref = {c: i for i, c in enumerate(court_codes)}
-                    places.sort(key=lambda pc: pref.get(pc[1], len(court_codes)))
-                for place_id, code in places:
-                    options.append(BookingOption(
-                        booking_date_ms=bdate, place_id=place_id,
-                        time_constraint_id=tc_id, utility_id=utility_id,
-                        label=f"{hour} · {code}",
-                    ))
-        return options
+        return [
+            BookingOption(
+                booking_date_ms=bdate, place_id=p.place_id,
+                time_constraint_id=frame.time_constraint_id, utility_id=utility_id,
+                label=f"{frame.label} · {p.code or p.name}",
+                place_utility_id=p.place_utility_id,
+            )
+            for p in avail
+        ]
 
     async def resolve_options(
         self,
@@ -245,61 +297,38 @@ class Catalog:
         - want_hours: lọc theo giờ bắt đầu "HH:MM" (vd ["18:00","16:00"]); None = tất cả.
         - area_names: chỉ lấy khu (classify) có TÊN chứa 1 trong các chuỗi này (vd
           ["Tonkin"], không phân biệt hoa thường); None = mọi khu.
-        - court_codes: ưu tiên các sân có code này (vd ["VHSMC_CL03"]); None = mọi sân.
+        - court_codes: CHỈ lấy các sân có code này, theo thứ tự (vd ["VHSMC_CL03"], "cl03" cũng
+          được); None = mọi sân.
         Thứ tự trả về theo ưu tiên want_hours rồi tới court_codes.
         """
-        area_lc = [a.lower() for a in (area_names or [])]
-        bdate = booking_date_ms(date_str)
         options: list[BookingOption] = []
-        frames = await self.time_frames(utility_id, bdate)
-        # sắp khung giờ theo ưu tiên want_hours (nếu có)
-        if want_hours:
-            order = {h: i for i, h in enumerate(want_hours)}
-            frames = [f for f in frames if hhmm(f.from_time) in order]
-            frames.sort(key=lambda f: order[hhmm(f.from_time)])
-        for fr in frames:
-            if fr.is_full:
-                continue
-
-            # Tối ưu tốc độ: nếu MỌI khu yêu cầu đều có classifyId đã biết trước (cố định,
-            # xác nhận qua nhiều khung giờ khác nhau) -> BỎ QUA bước gọi API `classifies`,
-            # đi thẳng tới `places`. Giảm 1 round-trip mạng trong đường găng lúc bắn.
-            known_ids: list[int] | None = None
-            if area_lc:
-                ids = [KNOWN_CLASSIFY_IDS.get(a) for a in area_lc]
-                if all(i is not None for i in ids):
-                    known_ids = ids  # type: ignore[assignment]
-
-            if known_ids is not None:
-                classify_ids = known_ids
-            else:
-                try:
-                    cls_list = await self.classifies(utility_id, fr.time_constraint_id, fr.from_time)
-                except ApiError as e:
-                    # Hết quota là lỗi cấp tài khoản (không riêng khung này) -> báo ngay, dừng.
-                    if e.code == QUOTA_EXCEEDED_CODE:
-                        raise
-                    continue  # lỗi khác ở riêng khung này -> bỏ qua, thử khung khác
-                classify_ids = [
-                    cl.classify_id for cl in cls_list
-                    if not cl.is_full and (not area_lc or any(a in (cl.name or "").lower() for a in area_lc))
-                ]
-
+        for fr in await self.wanted_frames(utility_id, date_str, want_hours):
+            try:
+                classify_ids = await self.classify_ids_for(utility_id, fr, area_names)
+            except ApiError as e:
+                # Hết quota là lỗi cấp tài khoản (không riêng khung này) -> báo ngay, dừng.
+                if is_hard_api_error(e):
+                    raise
+                continue  # lỗi khác ở riêng khung này -> bỏ qua, thử khung khác
             for classify_id in classify_ids:
                 try:
-                    places = await self.places(utility_id, classify_id, fr.time_constraint_id, fr.from_time)
+                    options += await self.frame_options(utility_id, date_str, fr, classify_id, court_codes)
                 except ApiError as e:
-                    if e.code == QUOTA_EXCEEDED_CODE:
+                    if is_hard_api_error(e):
                         raise
                     continue
-                avail = [p for p in places if not p.is_full]
-                if court_codes:
-                    pref = {c: i for i, c in enumerate(court_codes)}
-                    avail.sort(key=lambda p: pref.get(p.code, len(court_codes)))
-                for p in avail:
-                    options.append(BookingOption(
-                        booking_date_ms=bdate, place_id=p.place_id,
-                        time_constraint_id=fr.time_constraint_id, utility_id=utility_id,
-                        label=f"{fr.label} · {p.code or p.name}",
-                    ))
         return options
+
+    async def ticket_info(self, booking_date_ms_: int, place_utility_id: int, time_constraint_id: int):
+        """GET ticket-info — 1 trong 2 call "phễu" app luôn gọi NGAY TRƯỚC khi đặt. Thiếu nó
+        (và total-point) thì POST booking bị server trả 1321 "thao tác bất thường"
+        (xác nhận 2026-10-27 bằng capture app thật — xem docs/api_notes.md mục 4·0)."""
+        return await self._get(
+            "/utility/v0/utility/ticket-info",
+            {"bookingDate": booking_date_ms_, "placeUtilityId": place_utility_id,
+             "timeConstraintId": time_constraint_id},
+        )
+
+    async def total_point(self):
+        """GET total-point — call "phễu" thứ 2 app gọi trước khi đặt (xem ticket_info)."""
+        return await self._get("/payment/v0/vinclub/total-point")

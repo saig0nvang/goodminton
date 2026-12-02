@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Goodminton · Lịch bloc</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Be+Vietnam+Pro:wght@400;500;600;700&family=Roboto+Mono:wght@400;500&subset=vietnamese&display=swap" rel="stylesheet">
+<style>
+:root{--page:#F1F1EF;--paper:#FFFFFF;--ink:#141414;--ink2:#4A4A47;--mute:#6B6B66;--line:#E3E3DF;--red:#D7261E;--redtint:#FBEDEC;--blue:#1F5FA8;--bluetint:#EDF3FA;
+--num:"Barlow Condensed",sans-serif;--ui:"Be Vietnam Pro",sans-serif;--mono:"Roboto Mono",monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden;background:var(--page);color:var(--ink);font:400 14px/1.45 var(--ui);-webkit-font-smoothing:antialiased}
+/* header */
+.hd{height:56px;background:var(--paper);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 32px}
+.brand{display:flex;align-items:baseline;gap:12px}
+.brand b{font:700 26px/1 var(--num);letter-spacing:.01em;text-transform:uppercase}
+.brand b i{font-style:normal;color:var(--red)}
+.brand span{color:var(--mute);font-size:13px}
+.hr{display:flex;align-items:center;gap:20px;font-size:13px}
+.tok{display:flex;align-items:center;gap:8px;color:var(--blue);background:var(--bluetint);padding:5px 12px;border-radius:999px;font-weight:500}
+.tok::before,.live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--blue)}
+.live{display:flex;align-items:center;gap:8px;color:var(--ink2)}
+.live::before{background:var(--ink);box-shadow:0 0 0 3px rgba(20,20,20,.1)}
+.acct{color:var(--ink2);padding-left:20px;border-left:1px solid var(--line)}
+main{padding:20px 32px 24px}
+/* date strip */
+.lab{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px}
+.lab h2,.sec h3{font:600 12px/1 var(--ui);letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.lab p{font-size:12.5px;color:var(--mute)}
+.lab p em{font-style:normal;color:var(--blue)}
+.bloc{position:relative;display:grid;grid-template-columns:repeat(7,1fr);gap:12px;padding-top:8px}
+.bloc::before{content:"";position:absolute;left:0;right:0;top:0;height:8px;background:var(--red);border-radius:2px}
+.pg{position:relative;height:196px;background:var(--paper);border:1px solid var(--line);border-top:0;padding:16px 16px 14px;display:flex;flex-direction:column;
+box-shadow:0 1px 0 #fff,0 2px 0 var(--line),0 3px 0 #fff,0 4px 0 var(--line);
+background-image:radial-gradient(circle at 50% 0,var(--page) 1.6px,transparent 2px);background-size:9px 6px;background-repeat:repeat-x}
+.pg::before{content:"";position:absolute;top:-8px;left:50%;width:30px;height:8px;margin-left:-15px;border-left:3px solid rgba(255,255,255,.55);border-right:3px solid rgba(255,255,255,.55)}
+.pg .top{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:600;color:var(--ink2)}
+.pg .top small{font-size:11px;font-weight:500;color:var(--mute)}
+.pg .n{flex:1;display:flex;align-items:center;justify-content:center;font:700 112px/1 var(--num);letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--ink)}
+.pg .bt{display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;color:var(--ink2);border-top:1px solid var(--line);padding-top:8px}
+.pg .bt span:last-child{color:var(--blue);font-weight:500}
+.pg.sun .n,.pg.sun .top{color:var(--red)}
+.pg.sel{z-index:2;transform:translateY(-6px);border:1px solid var(--ink);border-top:0;box-shadow:0 1px 0 #fff,0 2px 0 var(--line),0 3px 0 #fff,0 4px 0 var(--line),0 18px 32px -12px rgba(20,20,20,.28)}
+.pg.sel .n{color:var(--red)}
+.pg.sel .top small{color:var(--red);font-weight:600}
+.tag{position:absolute;left:50%;bottom:-11px;transform:translateX(-50%);background:var(--red);color:#fff;font-size:11px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap}
+/* columns */
+.cols{display:grid;grid-template-columns:1fr 480px;gap:24px;margin-top:28px;height:524px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:4px}
+.form{display:flex;flex-direction:column}
+.sec{flex:1;display:grid;grid-template-columns:168px 1fr;gap:24px;align-items:center;padding:0 24px;border-bottom:1px solid var(--line)}
+.sec:last-child{border-bottom:0;flex:0 0 60px}
+.sec h3+p{margin-top:6px;font-size:12px;color:var(--mute)}
+.row{display:flex;gap:12px;align-items:center}
+.fld{flex:1;height:40px;border:1px solid #CFCFCA;border-radius:4px;padding:0 12px;display:flex;align-items:center;justify-content:space-between;font-size:14px}
+.fld small{font-size:11.5px;color:var(--mute)}
+.btn2{height:40px;padding:0 18px;border:1px solid var(--ink);border-radius:4px;background:#fff;font:600 14px var(--ui);color:var(--ink)}
+.note{margin-top:10px;font-size:12.5px;color:var(--blue);display:flex;gap:6px;align-items:center}
+.chips{display:flex;gap:8px}
+.chip{height:36px;padding:0 18px;border:1px solid #CFCFCA;border-radius:999px;display:flex;align-items:center;font-weight:500;color:var(--ink2)}
+.chip.on{border-color:var(--red);background:var(--redtint);color:var(--red);font-weight:600}
+.chip.on::before{content:"✓";margin-right:6px;font-size:12px}
+.hours{display:grid;grid-template-columns:repeat(7,1fr);gap:8px}
+.h{position:relative;height:68px;border:1px solid #CFCFCA;border-radius:4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.h b{font:600 26px/1 var(--num);font-variant-numeric:tabular-nums;color:var(--ink)}
+.h small{font-size:11px;color:var(--mute)}
+.h.p1{border:1.5px solid var(--red);background:var(--redtint)}
+.h.p1 b,.h.p1 small,.h.p2 small{color:var(--red)}
+.h.p2{border:1.5px solid var(--red)}
+.h i{position:absolute;top:-8px;right:-6px;font:700 11px/1 var(--ui);font-style:normal;padding:3px 6px;border-radius:999px;background:var(--red);color:#fff}
+.h.p2 i{background:#fff;color:var(--red);border:1px solid var(--red)}
+.adv{display:flex;justify-content:space-between;align-items:center;width:100%;font-size:13px;color:var(--ink2)}
+.adv b{font-weight:600;color:var(--ink)}
+/* summary */
+.sum{padding:22px 24px 20px;display:flex;flex-direction:column}
+.st{display:flex;justify-content:space-between;align-items:center}
+.armed{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.armed::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--red);box-shadow:0 0 0 4px var(--redtint)}
+.st span:last-child{font-size:12.5px;color:var(--mute)}
+.fire{margin-top:16px;font-size:15px;color:var(--ink2)}
+.fire b{font-family:var(--mono);font-weight:500;color:var(--ink)}
+.cd{margin-top:2px;font:700 96px/1 var(--num);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.cd small{font:500 14px var(--ui);color:var(--mute);margin-left:10px;letter-spacing:0}
+.what{margin-top:12px;display:flex;gap:8px;font-size:13px;color:var(--ink2);padding:10px 12px;background:var(--page);border-radius:4px}
+.what b{color:var(--ink);font-weight:600}
+.btn{margin-top:16px;height:48px;border:0;border-radius:4px;background:var(--red);color:#fff;font:600 15px var(--ui);display:flex;align-items:center;justify-content:center;gap:10px}
+.btn small{font-weight:400;opacity:.85;font-size:13px}
+.lnk{margin-top:6px;height:34px;background:none;border:0;font:500 13.5px var(--ui);color:var(--ink2);text-decoration:underline;text-underline-offset:3px;align-self:center}
+.log{margin-top:auto;border-top:1px solid var(--line);padding-top:12px}
+.log header{display:flex;justify-content:space-between;font-size:12px;color:var(--mute);margin-bottom:6px}
+.log header b{font-weight:600;color:var(--ink);letter-spacing:.08em;text-transform:uppercase}
+.log p{font:400 12px/20px var(--mono);color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.log p span{color:var(--mute)}
+.log p:last-child{color:var(--ink)}
+</style>
+</head>
+<body>
+<header class="hd">
+  <div class="brand"><b>Good<i>minton</i></b><span>Đặt sân cầu lông · Vinhomes Smart City</span></div>
+  <div class="hr"><span class="tok">Token còn hạn ~21g40p</span><span class="live">Log trực tiếp</span><span class="acct">Cư dân · 0912 ••• 678</span></div>
+</header>
+<main>
+  <div class="lab"><h2>Ngày chơi</h2><p>Sân mở đặt lúc 08:30 mỗi ngày cho ngày hôm sau · <em>âm lịch tháng 9 Ất Tỵ</em></p></div>
+  <section class="bloc">
+    <div class="pg"><div class="top">Thứ Hai<small>Hôm nay</small></div><div class="n">27</div><div class="bt"><span>Tháng 10</span><span>7/9 ÂL</span></div></div>
+    <div class="pg sel"><div class="top">Thứ Ba<small>Mai</small></div><div class="n">28</div><div class="bt"><span>Tháng 10</span><span>8/9 ÂL</span></div><span class="tag">Ngày chơi</span></div>
+    <div class="pg"><div class="top">Thứ Tư</div><div class="n">29</div><div class="bt"><span>Tháng 10</span><span>9/9 ÂL</span></div></div>
+    <div class="pg"><div class="top">Thứ Năm</div><div class="n">30</div><div class="bt"><span>Tháng 10</span><span>10/9 ÂL</span></div></div>
+    <div class="pg"><div class="top">Thứ Sáu</div><div class="n">31</div><div class="bt"><span>Tháng 10</span><span>11/9 ÂL</span></div></div>
+    <div class="pg"><div class="top">Thứ Bảy</div><div class="n">1</div><div class="bt"><span>Tháng 11</span><span>12/9 ÂL</span></div></div>
+    <div class="pg sun"><div class="top">Chủ Nhật</div><div class="n">2</div><div class="bt"><span>Tháng 11</span><span>13/9 ÂL</span></div></div>
+  </section>
+  <div class="cols">
+    <section class="card form">
+      <div class="sec"><div><h3>Đăng nhập</h3><p>Tài khoản Vinhomes Resident</p></div>
+        <div><div class="row"><div class="fld">0912 345 678<small>SĐT</small></div><div class="fld">••••••••••<small>Mật khẩu</small></div><button class="btn2">Đăng nhập</button></div>
+        <div class="note">● Token còn hạn ~21g40p · làm mới tự động trước giờ đặt</div></div></div>
+      <div class="sec"><div><h3>Khu sân</h3><p>Chọn một khu</p></div>
+        <div class="chips"><span class="chip on">Tonkin</span><span class="chip">S1</span><span class="chip">S2</span><span class="chip">Masteri</span><span class="chip">MIK</span></div></div>
+      <div class="sec"><div><h3>Giờ chơi</h3><p>Thử theo thứ tự #1 → #2</p></div>
+        <div class="hours">
+          <div class="h"><b>06:00</b><small>2 giờ</small></div><div class="h"><b>08:00</b><small>2 giờ</small></div><div class="h"><b>10:00</b><small>2 giờ</small></div><div class="h"><b>14:00</b><small>2 giờ</small></div>
+          <div class="h p2"><i>#2</i><b>16:00</b><small>Dự phòng</small></div><div class="h p1"><i>#1</i><b>18:00</b><small>Ưu tiên</small></div><div class="h"><b>20:00</b><small>2 giờ</small></div>
+        </div></div>
+      <div class="sec"><div><h3>▸ Nâng cao</h3></div>
+        <div class="adv"><span>Mã sân ưu tiên: <b>Tự chọn</b> · Giờ mở: <b>08:30</b></span><span>Mở rộng</span></div></div>
+    </section>
+    <aside class="card sum">
+      <div class="st"><span class="armed">Đã hẹn giờ</span><span>Chơi T3 28/10</span></div>
+      <p class="fire">Bắn lúc <b>08:30:00.7</b> · hôm nay, T2 27/10</p>
+      <div class="cd">11:42:18<small>còn lại</small></div>
+      <div class="what"><b>Tonkin</b>·<span>T3 28/10</span>·<b>18:00</b><span>→ 16:00</span></div>
+      <button class="btn">Hẹn giờ đặt sân</button>
+      <button class="lnk">Huỷ lịch</button>
+      <div class="log"><header><b>Nhật ký</b><span>5 dòng mới nhất</span></header>
+        <p><span>[08:12:03]</span> ✅ Đăng nhập OK — token đã lưu</p>
+        <p><span>[08:12:05]</span> 📋 Đã tải 5 khu · Tonkin có 6 sân</p>
+        <p><span>[08:12:30]</span> ⏰ Đã hẹn giờ · Tonkin · 28/10 · 18:00 → 16:00</p>
+        <p><span>[08:12:31]</span> 🕗 Đồng bộ giờ máy chủ · lệch +0.21s</p>
+        <p><span>[08:12:31]</span> ⏳ Chờ đến 08:30:00.7 · T2 27/10</p>
+      </div>
+    </aside>
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Goodminton</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&subset=vietnamese&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#F8FAFC;--card:#fff;--ink:#111827;--ink2:#4B5563;--ink3:#6B7280;--ink4:#9CA3AF;--line:#E5E7EB;--line2:#F1F5F9;--blue:#2563EB;--blue-d:#1D4ED8;--blue-50:#EFF6FF;--blue-100:#DBEAFE;--green:#059669;--green-50:#ECFDF5;--r:8px;--sh:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.04)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:14px/1.5 "Be Vietnam Pro",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.top{height:60px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 32px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px}
+.logo{width:28px;height:28px;border-radius:7px;background:var(--blue);display:grid;place-items:center}
+.brand small{font-weight:400;color:var(--ink3);font-size:13px;padding-left:12px;margin-left:2px;border-left:1px solid var(--line)}
+.topr{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--ink2)}
+.badge{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:500}
+.b-green{background:var(--green-50);color:var(--green);box-shadow:inset 0 0 0 1px #A7F3D0}
+.b-blue{background:var(--blue-50);color:var(--blue-d);box-shadow:inset 0 0 0 1px var(--blue-100)}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.avatar{width:30px;height:30px;border-radius:50%;background:#E0E7FF;color:#3730A3;display:grid;place-items:center;font-weight:600;font-size:12px}
+main{padding:24px 32px;display:grid;grid-template-columns:1fr 456px;gap:24px;height:840px}
+.ph{grid-column:1/-1;display:flex;align-items:flex-end;justify-content:space-between}
+h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.ph p{color:var(--ink3);font-size:13px;margin-top:2px}
+.col{display:flex;flex-direction:column;gap:20px;min-height:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh)}
+.ch{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}
+.ch h2{font-size:15px;font-weight:600}
+.ch p{font-size:13px;color:var(--ink3)}
+.cb{padding:20px}
+.row{display:grid;grid-template-columns:1fr 1fr auto;gap:16px;align-items:end}
+label,.lbl{display:block;font-size:13px;font-weight:500;color:var(--ink);margin-bottom:6px}
+.lbl span{font-weight:400;color:var(--ink3);margin-left:6px}
+.inp{height:38px;border:1px solid #D1D5DB;border-radius:6px;padding:0 12px;display:flex;align-items:center;color:var(--ink);background:#fff;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+.inp.pw{letter-spacing:.2em;color:var(--ink2)}
+.btn{height:38px;padding:0 16px;border-radius:6px;font:inherit;font-weight:500;font-size:14px;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid transparent;white-space:nowrap}
+.btn-p{background:var(--blue);color:#fff;box-shadow:0 1px 2px rgba(37,99,235,.3)}
+.btn-s{background:#fff;color:var(--ink);border-color:#D1D5DB;box-shadow:0 1px 2px rgba(16,24,40,.05)}
+.field+.field{margin-top:22px}
+.chips{display:flex;gap:8px}
+.chip{height:34px;padding:0 16px;border:1px solid #D1D5DB;border-radius:6px;display:inline-flex;align-items:center;font-weight:500;color:var(--ink2);background:#fff}
+.chip.on{border-color:var(--blue);background:var(--blue-50);color:var(--blue-d);box-shadow:0 0 0 1px var(--blue) inset}
+.days,.slots{display:grid;grid-template-columns:repeat(7,1fr);gap:8px}
+.day{border:1px solid #D1D5DB;border-radius:6px;padding:8px 0;text-align:center;background:#fff}
+.day b{display:block;font-size:12px;font-weight:500;color:var(--ink3)}
+.day i{font-style:normal;font-weight:600;font-size:15px;font-variant-numeric:tabular-nums}
+.day.off{background:var(--bg);border-color:var(--line);border-style:dashed}.day.off b,.day.off i{color:var(--ink3)}
+.day.on{border-color:var(--blue);background:var(--blue-50);box-shadow:0 0 0 1px var(--blue) inset}.day.on b,.day.on i{color:var(--blue-d)}
+.slot{position:relative;height:40px;border:1px solid #D1D5DB;border-radius:6px;display:grid;place-items:center;font-weight:500;font-variant-numeric:tabular-nums;background:#fff;color:var(--ink2)}
+.slot.on{border-color:var(--blue);background:var(--blue-50);color:var(--blue-d);box-shadow:0 0 0 1px var(--blue) inset}
+.slot.two{border-color:#93C5FD;color:var(--blue-d)}
+.rank{position:absolute;top:-8px;right:-6px;height:18px;min-width:22px;padding:0 5px;border-radius:999px;background:var(--blue);color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center}
+.slot.two .rank{background:#fff;color:var(--blue-d);box-shadow:inset 0 0 0 1px #93C5FD}
+.hint{font-size:12px;color:var(--ink3);margin-top:8px}
+.adv{border-top:1px solid var(--line);padding:14px 20px;display:flex;align-items:center;gap:10px;color:var(--ink2);font-weight:500}
+.adv span{margin-left:auto;font-weight:400;font-size:13px;color:var(--ink3)}
+.count{padding:22px 20px 18px;border-bottom:1px solid var(--line)}
+.count small{font-size:12px;color:var(--ink3);font-weight:500;text-transform:uppercase;letter-spacing:.04em}
+.big{font-size:44px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.15;margin-top:4px}
+.bar{height:4px;border-radius:2px;background:var(--line2);margin-top:14px;overflow:hidden}.bar i{display:block;height:100%;width:24%;background:var(--blue)}
+dl{padding:6px 20px}
+dl div{display:flex;justify-content:space-between;padding:10px 0;font-size:13px}
+dl div+div{border-top:1px solid var(--line2)}
+dt{color:var(--ink3)}dd{font-weight:500;font-variant-numeric:tabular-nums}
+.acts{padding:16px 20px 20px;display:grid;grid-template-columns:1fr auto;gap:10px}
+.log{flex:1;min-height:0;display:flex;flex-direction:column}
+.lines{padding:12px 20px;font:12.5px/1.9 ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:var(--ink2);overflow:hidden}
+.lines p{white-space:nowrap}
+.lines em{font-style:normal;color:var(--ink3);margin-right:8px}
+.lines .k{color:var(--ink)}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="16" r="4"/><path d="M12 12 8 3M12 12l4-9M12 12V3"/></svg></div>
+    Goodminton <small>Đặt sân Vinhomes Smart City</small>
+  </div>
+  <div class="topr">
+    <span class="badge b-green"><span class="dot"></span>Token còn hạn ~21g40p</span>
+    <span>0912 345 678</span>
+    <div class="avatar">AP</div>
+  </div>
+</header>
+<main>
+  <div class="ph">
+    <div><h1>Đặt sân tự động</h1><p>Sân mở lúc 08:30 mỗi ngày cho ngày hôm sau. Goodminton gửi yêu cầu ngay khi mở.</p></div>
+  </div>
+  <div class="col">
+    <section class="card">
+      <div class="ch"><div><h2>Tài khoản</h2><p>Tài khoản Vinhomes Resident dùng để đặt sân</p></div><span class="badge b-green"><span class="dot"></span>Đã đăng nhập</span></div>
+      <div class="cb row">
+        <div><label>Số điện thoại</label><div class="inp">0912 345 678</div></div>
+        <div><label>Mật khẩu</label><div class="inp pw">••••••••••</div></div>
+        <button class="btn btn-s">Đăng nhập</button>
+      </div>
+    </section>
+    <section class="card">
+      <div class="ch"><div><h2>Mục tiêu</h2><p>Sân, ngày và khung giờ muốn đặt</p></div></div>
+      <div class="cb">
+        <div class="field"><div class="lbl">Khu sân</div>
+          <div class="chips"><span class="chip on">Tonkin</span><span class="chip">S1</span><span class="chip">S2</span><span class="chip">Masteri</span><span class="chip">MIK</span></div></div>
+        <div class="field"><div class="lbl">Ngày chơi <span>Chỉ đặt được ngày mai</span></div>
+          <div class="days">
+            <div class="day off"><b>T2</b><i>27/10</i></div><div class="day on"><b>T3</b><i>28/10</i></div><div class="day"><b>T4</b><i>29/10</i></div><div class="day"><b>T5</b><i>30/10</i></div><div class="day"><b>T6</b><i>31/10</i></div><div class="day"><b>T7</b><i>1/11</i></div><div class="day"><b>CN</b><i>2/11</i></div>
+          </div></div>
+        <div class="field"><div class="lbl">Giờ chơi <span>Thứ tự ưu tiên</span></div>
+          <div class="slots">
+            <div class="slot">06:00</div><div class="slot">08:00</div><div class="slot">10:00</div><div class="slot">14:00</div><div class="slot two">16:00<span class="rank">#2</span></div><div class="slot on">18:00<span class="rank">#1</span></div><div class="slot">20:00</div>
+          </div>
+          <p class="hint">Thử 18:00 trước; nếu đã hết sân, chuyển sang 16:00.</p></div>
+      </div>
+      <div class="adv"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 6 6 6-6 6"/></svg>Nâng cao<span>Độ lệch giờ, số lần thử lại</span></div>
+    </section>
+  </div>
+  <div class="col">
+    <section class="card">
+      <div class="ch"><h2>Trạng thái</h2><span class="badge b-blue"><span class="dot"></span>Đã hẹn giờ</span></div>
+      <div class="count"><small>Còn lại đến lúc bắn</small><div class="big">11:42:18</div><div class="bar"><i></i></div></div>
+      <dl>
+        <div><dt>Bắn lúc</dt><dd>08:30:00.7 · T2 27/10</dd></div>
+        <div><dt>Ngày chơi</dt><dd>T3 28/10</dd></div>
+        <div><dt>Sân · Giờ</dt><dd>Tonkin · 18:00 → 16:00</dd></div>
+      </dl>
+      <div class="acts"><button class="btn btn-p">Hẹn giờ đặt sân</button><button class="btn btn-s">Huỷ lịch</button></div>
+    </section>
+    <section class="card log">
+      <div class="ch"><h2>Nhật ký</h2><p>Hôm nay</p></div>
+      <div class="lines">
+        <p class="k"><em>[08:12:30]</em>⏰ Đã hẹn giờ · Tonkin · 28/10 · 18:00 → 16:00</p>
+        <p><em>[08:12:29]</em>Đồng bộ giờ máy chủ · lệch +0.7s</p>
+        <p><em>[08:12:21]</em>Đã lưu mục tiêu · Tonkin · T3 28/10</p>
+        <p><em>[08:12:04]</em>Đăng nhập thành công · token còn hạn ~21g40p</p>
+      </div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

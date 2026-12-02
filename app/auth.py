@@ -34,7 +34,7 @@ class LoginError(Exception):
     @property
     def wrong_credentials(self) -> bool:
         # 401 (sai mật khẩu) — không nên retry; 400/429/5xx thường tạm thời -> retry được.
-        return self.status == 401
+        return self.status == 401 or self.code in {4010003, "4010003"}
 
 
 @dataclass

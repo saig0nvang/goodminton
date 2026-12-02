@@ -13,3 +13,9 @@ sniper_runs.log
 
 # API notes có thể chứa token thật — cân nhắc trước khi commit
 # docs/api_notes.md
+.gstack/
+.local-tools/
+.analysis/
+.session.enc
+.session-*
+.last-run.json

@@ -1,5 +1,9 @@
 # api_notes.md — Kết quả bắt API (ĐÃ BẮT ĐƯỢC — cập nhật 2026-07-05)
 
+> Cập nhật 2026-10-26: đã khôi phục đúng công thức `cs` từ APK 1.6.0, khớp capture
+> thành công cũ. POST của tool vẫn trả 1321; chưa có booking thành công. Kết luận cũ
+> "server bỏ qua cs" ở mục 4b không đủ bằng chứng. Xem [apk-analysis.md](apk-analysis.md).
+
 > Bắt bằng mitmproxy + Genymotion (root, ARM translation qua houdini) +
 > iptables DNAT redirect port 443 (bắt buộc vì app Flutter/Dart không theo
 > proxy hệ thống Android, chỉ code Java/Firebase mới theo).
@@ -215,6 +219,65 @@ bao giờ thành công không, hay chỉ dùng làm bước thử trước khi l
 
 ---
 
+## 4·0. ✅ NGUYÊN NHÂN 1321 — ĐÃ GIẢI (2026-10-27) — THIẾU "PHỄU" TRƯỚC KHI ĐẶT
+
+**Nguyên nhân gốc:** server yêu cầu phiên phải gọi **`ticket-info` + `total-point`** cho slot
+NGAY TRƯỚC khi POST đặt (giống app thật). POST đặt mà chưa qua phễu này → **code=1321 "thao
+tác bất thường"**. Tool trước đây bỏ 2 call này để chạy nhanh → dính 1321.
+
+**Cách chứng minh (A/B sạch, cùng slot/session/mọi thứ — 2026-10-27):**
+- Bắt được request đặt THẮNG của app thật qua proxy (ép IPv6→IPv4, DNAT) → request của app
+  **GIỐNG HỆT tool**: cùng header (Dart UA/app-version/device-inf/x-vinhome-token/device-id/
+  Content-Type), **KHÔNG cookie, KHÔNG appCheckToken, KHÔNG recaptcha** (cả header lẫn body),
+  body y hệt, và **`cs` khớp byte** với công thức tool.
+- Tool làm `booking-time→classifies→places→book` (KHÔNG phễu) → **1321**.
+- Tool làm `…→ticket-info→total-point→book` (CÓ phễu) → **200, đặt được** (txn 5604068,
+  5604120 — xác minh get-by-transaction).
+
+→ **Đã LOẠI dứt khoát:** `cs` (khớp app), fingerprint TLS (JA3 khớp vẫn 1321), reCAPTCHA/App
+Check (app KHÔNG gửi), login/session (request giống hệt). Thủ phạm DUY NHẤT: thiếu phễu.
+
+**Fix (thuần API, không cần app/Frida/token):**
+- `catalog.ticket_info(bookingDate, placeUtilityId, timeConstraintId)` gọi NGAY TRƯỚC `book()`
+  trong `make_resolve_book_attempt`. `BookingOption.place_utility_id` lấy từ `places`.
+
+**Phễu tối thiểu (đo 2026-10-27) — BẮT BUỘC vs BỎ được:**
+- ✅ Đặt được: `booking-time → places → ticket-info → book` (classifies bỏ qua KNOWN_CLASSIFY_IDS;
+  **total-point BỎ được** — app có gọi nhưng server không bắt buộc, đã kiểm).
+- ❌ Bỏ `booking-time`/`places` (đi thẳng ticket-info từ ID hardcode = "fast-path") → **1321**:
+  server coi GET đầu chuỗi là "bằng chứng đã xem slot". `SniperSettings.fast_path` MẶC ĐỊNH TẮT
+  (bật thì có live-fallback, chỉ phí phát đầu).
+- ❌ **Bỏ RIÊNG LẺ `booking-time` HOẶC `places` cũng KHÔNG được** (dò 2026-10-27, login mới +
+  slot khác nhau mỗi biến thể để cô lập): `ticket-info` TỰ NÓ trả **HTTP 400** nếu phiên chưa gọi
+  ĐỦ cả hai, rồi book → **1321**. Đo thật, cùng điều kiện:
+  - `booking-time + places + ticket-info` → ticket-info 200 → **book SUCCESS** (txn 5604548, đã hủy).
+  - `places + ticket-info` (thiếu booking-time) → **ticket-info 400** → book 1321.
+  - `booking-time + ticket-info` (thiếu places) → **ticket-info 400** → book 1321.
+  ⇒ `ticket-info` bị **gate bởi CẢ booking-time VÀ places** trong cùng phiên. Chuỗi
+  `booking-time → places → ticket-info → book` là **TỐI GIẢN tuyệt đối**, không cắt thêm bước nào.
+- ❌ ticket-info + total-point gọi SONG SONG (asyncio.gather) → **1321** (không giống app). Tuần tự.
+- ⇒ ~2,5s (resolve ~1,4 + ticket-info ~0,6 + book ~0,4) gần như không cắt thêm được mà không
+  dính 1321 — giá của việc "giống app". Lever an toàn đã áp dụng: bỏ total-point (−1 round-trip).
+
+**⚠️ Lưu ý rate-limit (quan trọng):** giữ target HẸP. `resolve_options` duyệt HẾT
+want_hours × khu; target rộng (nhiều giờ / mọi khu) → gọi `places`/`classifies` quá
+3 lần/60s → **trip rate-limit → ticket-info/book bị 1321 oan**. Config mặc định (1 giờ +
+khu cụ thể như Tonkin/S1, có KNOWN_CLASSIFY_IDS nên bỏ classifies → chỉ 1-2 places) là AN TOÀN.
+
+ticket-info/total-point có nằm trong file endpoint, cách gọi: xem capture
+`.analysis/capture.jsonl` (app funnel thật) và [api-investigation.md](api-investigation.md).
+
+### Hủy sân đã đặt (2026-10-27) — KHÔNG cần OTP cho sân 0đ
+- `POST /utility/v0/customer-utility/cancel-booking-with-otp` body **`{"id": <bookingId>}`**
+  (bookingId = field `id` trong get-by-transaction, KHÔNG phải transactionId).
+  → `{"code":"200","message":"Huỷ tiện ích thành công","data":"<bookingId>"}`.
+- App gọi `GET /utility/v0/customer-utility/{bookingId}` (xem chi tiết) ngay trước khi hủy;
+  tool mô phỏng theo (Booking.cancel). Tên endpoint có "otp" nhưng sân miễn phí KHÔNG hỏi OTP
+  (xác nhận bằng capture app thật 2026-10-27).
+- Code tool: `Booking.cancel(bookingId)`, route `POST /api/cancel` (nhận transaction_id →
+  get-by-transaction → bookingId → hủy), nút "Hủy sân đã đặt" trên web (hiện sau khi đặt
+  thành công). Xác minh end-to-end: đặt txn 5604189 → hủy → status `C`.
+
 ## 4. ⚠️ Hai câu quyết định — ĐÃ CÓ CÂU TRẢ LỜI CUỐI (đảo ngược so với nhận định ban đầu)
 
 1. **Request có chữ ký/signature không?**
@@ -227,8 +290,8 @@ bao giờ thành công không, hay chỉ dùng làm bước thử trước khi l
      máy ARM) — **jadx không đọc được** (chỉ decompile Java/Kotlin bytecode). Muốn tìm ra
      công thức cần dịch ngược binary ARM (Ghidra/IDA) hoặc hook runtime (Frida) — tốn nhiều
      giờ, không chắc thành công.
-   → **KHÔNG THỂ forge request đặt sân bằng HTTP thuần một cách đáng tin cậy** (trừ khi bỏ
-   công dịch ngược `cs`). Xem mục 7 để biết 2 hướng đi tiếp theo.
+   → Cập nhật 2026-10-26: đã dịch ngược được `cs`, triển khai tại `app/checksum.py`.
+   Phần nhận định về độ khó phía trên là ghi chép trước khi có kết quả này.
 
 2. **Có OTP/captcha khi đặt sân?**
    `"requireCaptcha": false` và **đặt thành công không bị chặn OTP/captcha** trong lần test
@@ -332,10 +395,134 @@ nhưng không sao vì bản thân lệnh **đặt** cũng trả lỗi tương đ
 **⚠️ Phát hiện phụ quan trọng khi test:** lặp lại NHIỀU LẦN đúng 1 request đặt (placeId
 thật, đã biết hết chỗ) → nhận `code=1321 "Hệ thống phát hiện thao tác bất thường"` thay vì
 `930 "hết chỗ"` bình thường. Test chéo bằng placeId giả ngay sau đó vẫn trả lỗi sạch (930)
-→ xác nhận **không phải khoá tài khoản dài hạn**, chỉ là phát hiện pattern "lặp y hệt 1
-request" (đúng hành vi retry của sniper khi sân đã bị chiếm). Không đổi kết quả cuối (vẫn
-fail), chỉ đổi thông báo lỗi — không cần xử lý gì thêm, nhưng cần biết để không hoảng khi
-thấy code 1321 trong log.
+→ Đây là quan sát lịch sử, chưa chứng minh 1321 chỉ do lặp request. Ngày 2026-10-26,
+request chữ ký đúng vẫn nhận 1321. Tool hiện dừng khi gặp mã này để đối chiếu app thật.
+
+## 4f. ⛔ THẤT BẠI LẦN 2 (2026-07-11 08:30) — đút mã cứng bị 930 "hết chỗ" OAN
+
+**Log thật (`sniper_runs.log`):** bắn 08:30:00.7 cho play-date 07-12, khung 18:00 Tonkin.
+Fast-path (0 API) → 5 phát POST placeId=829 + `timeConstraintId=591` đều nhận
+`code=930 "Tiện ích đã hết chỗ"`. POST rất nhanh (130–235ms) — KHÔNG phải lỗi chậm.
+
+**Bằng chứng quyết định:** ngay sau khi tool báo hết chỗ, người dùng **đặt được đúng 18:00
+Tonkin (07-12) bằng tay qua app** trong cùng buổi sáng. Tonkin chỉ 1 sân (CL06). → Slot
+CÒN TRỐNG, KHÔNG bị tranh tốc độ (người bấm tay không thể nhanh hơn POST 130ms). Vậy 930 là
+**OAN** — request của tool sai, không phải thua cuộc đua.
+
+**Nguyên nhân:** đường `resolve_options_fast` (mục 4e) đút mã cứng `18:00 → tcId 591` (CHƯA
+TỪNG kiểm chứng bằng lần đặt thành công nào — lần thành công thật duy nhất ở mục 3 là
+`tcId 589` = **14:00**) và **bỏ hẳn bước `places`** nên không lấy ID/tình trạng trống thật từ
+server. App luôn gọi live nên dùng đúng ID.
+
+**Đã sửa:** thêm cờ `SniperSettings.live_resolve` (MẶC ĐỊNH True). Khi bật, lúc bắn tool gọi
+`booking-time + places` LIVE để lấy đúng `timeConstraintId`/`placeId` + trạng thái trống thật
+rồi mới POST (giống app). Đường mã cứng chỉ dùng khi `live_resolve=False`. Vì 18:00 không bị
+tranh tốc độ, thêm ~400ms resolve không ảnh hưởng. Xem `booking.py::make_resolve_book_attempt`.
+
+> **Sửa lại 2026-12-02 (docs/reviews/2026-12-02-peak-0830-latency.md):** cách giải thích "tcId 591
+> sai" ở trên đã bị bác bỏ. Lúc 08:30 ngày 30/10 và 31/10, `booking-time` thật trả đúng 591 cho
+> 18:00 (code chỉ in "places … (song song)" khi ID đoán khớp). Lần đó tool cũng không đi phễu mà
+> vẫn nhận 930 chứ không phải 1321, nên có thể server xét 930 TRƯỚC khi xét phễu. Vụ 930 rồi đặt
+> tay được ngày 11/07 là **mâu thuẫn chưa có lời giải** (xem A12 trong docs/decisions.md).
+
+## 4g. ⏱️ THUA LÚC 08:30 NGÀY 2026-10-29 — 11s, chậm ở máy chủ chứ không ở mạng
+
+Log thật (VPS, 18:00 Tonkin cho 30/10): bắn 08:30:00,7 → `resolve LIVE` (booking-time +
+places) **6479ms** → `ticket-info` **3826ms** → `book` 431ms → **930 hết chỗ** (lúc 08:30:07
+còn trống, 08:30:11 đã mất). Phát 2 lại resolve ĐÚNG sân vừa mất (1899 + 1162 + 1131ms) → 930.
+Cùng chuỗi lúc vắng (08:39): 855 + 380ms. → Thời gian nằm ở HÀNG CHỜ máy chủ lúc cao điểm
+(các bước *xem*), không phải ở mạng VPS; `book` vẫn nhanh.
+
+Đã sửa (không đổi phễu bắt buộc mục 4·0):
+- **Vào hàng chờ sớm hơn:** `timesync.measure_offset_precise` giao các khoảng chặn từ header
+  Date (canh mẫu vào ranh giới giây) → sai số ≈ độ trễ 1 chiều thay vì ±1s; `fire_bias_ms`
+  700 → 50 (config cũ 700 tự chuyển). Lỡ sớm → 1059 → thử lại sau 0,15s (không phải 0,85s).
+- **Không phí phát:** `booking-time` gọi 1 lần/phiên và giữ lại; 930 → bỏ hẳn sân đó, sang
+  sân/nhóm (giờ × khu) dự phòng chỉ bằng `places → ticket-info → book`; đếm riêng 3 lệnh/60s
+  cho từng endpoint. Hết lựa chọn → dừng (không bắn lại vô ích).
+- ❌ KHÔNG gọi song song các bước xem/phễu trong cùng phiên (mục 4·0: ticket-info cần cả
+  booking-time và places đã xong; song song → 1321).
+
+## 4h. 🧪 THỬ SONG SONG TRÊN SERVER THẬT (2026-10-29 12:34–12:40, giờ vắng)
+
+Script `.analysis/probe_parallel.py`. Mọi lần đặt được đều HỦY NGAY, đã xác nhận "Huỷ tiện
+ích thành công": txn 5614861/#2473232, 5614865/#2473234, 5614870/#2473237, 5614874/#2473239,
+5614878/#2473242, 5614879/#2473243 (tất cả cho 30/10).
+
+- ❌ **2 phiên song song KHÔNG thể:** mỗi tài khoản chỉ 1 phiên sống. Đăng nhập lần 2 làm
+  token lần 1 → 401, kể cả khi lần 2 dùng device-id KHÁC. (Hệ quả: đăng nhập ở máy này đá
+  phiên trên VPS / app điện thoại; tool tự đăng nhập lại lúc bắn.)
+- ✅ **`booking-time` ∥ `places` (cùng phiên) → ticket-info 200 → book THÀNH CÔNG**, 2 lần, đo
+  được 2 request chồng nhau thật (0→297ms ∥ 2→584ms). Thứ tự NGƯỢC (places xong hẳn rồi mới
+  booking-time) cũng thành công → gate của ticket-info chỉ cần CẢ HAI đã xong, không cần thứ
+  tự. places gọi bằng ID cố định (timeConstraintId + fromTime tự tính) khớp booking-time.
+  → Đã đưa vào `make_resolve_book_attempt` (nhóm đầu), chạy thật bằng code tool: thành công;
+  khung #1 đầy → bỏ kết quả song song, đi tuần tự: thành công.
+- ✅ **Gửi trùng (cùng phiên):** 2× booking-time + 2× places lệch 0,5s, ticket-info chạy khi
+  places#2 còn bay → book thành công, không 1321. CHƯA bật trong tool: tốn 2/3 ngân sách mỗi
+  endpoint (ít chỗ cho retry 1059 và nhóm dự phòng), và nếu hàng chờ server là FIFO thì bản gửi
+  sau không về sớm hơn. Cân nhắc lại khi có log cao điểm.
+- Ghi chú: 2 lần đặt cách nhau ~43s vẫn được (giới hạn "1 tiện ích/60s" không chặn ở đây).
+
+## 4i. 🧪 TICKET-INFO "ĐÓN ĐẦU" (2026-10-29 13:54–14:00, giờ vắng)
+
+`ticket-info` gửi bằng ID cố định (KNOWN_PLACE_UTILITY_IDS + timeConstraintId) sau `d` ms kể
+từ lúc gửi booking-time + places, KHÔNG chờ chúng về. Đặt được đều HỦY NGAY: 5615297/#2473338,
+5615304/#2473341, 5615306/#2473343, 5615313/#2473347, 5615320/#2473352 (cho 30/10).
+
+- d=250ms, d=400ms (booking-time còn bay tới 1097ms phía mình) → ticket-info **200** → book
+  **thành công**. ⇒ Gate của ticket-info xét lúc SERVER XỬ LÝ nó: 2 lệnh xem chỉ cần đã được
+  server xử lý xong, không cần mình nhận phản hồi.
+- d=0 → ticket-info **400 code=1321** (server xử lý nó trước 2 lệnh xem). Chờ xem xong, gửi
+  lại → 200 → book **thành công**, kể cả ĐÚNG sân đó (CL06 Tonkin). ⇒ Lần 1321 ở ticket-info
+  KHÔNG làm hỏng phiên; đường dự phòng chậm bằng cách tuần tự cũ, không tệ hơn.
+- Đã đưa vào `make_resolve_book_attempt` (EARLY_TICKET_DELAY=0,2s, chỉ lần thử đầu). Chạy thật
+  bằng code tool: book gửi trước cả khi phản hồi booking-time/places về; cả chuỗi 1605ms.
+- Ghi chú: 5 lần ticket-info trong ~60s (13:56:36→13:57:13) không bị chặn — giới hạn 3/60s ở
+  mục 4c có thể không áp cho ticket-info; tool vẫn giữ ngưỡng 3 cho an toàn.
+- Làm ấm 3 kết nối (HTTP/1.1, 3 lệnh chạy chồng) từ T-2s, quá T-0,1s thì bỏ dở để không bao
+  giờ làm trễ phát bắn.
+
+## 4j. 🔍 RÀ SOÁT 2026-10-29 chiều — lỗi đã sửa trong đường bắn
+
+- Token chỉ được kiểm hạn JWT cục bộ trước giờ bắn; mà mỗi tài khoản chỉ 1 phiên sống (4h)
+  → mở app điện thoại trước 08:30 là token tool chết, 08:30 ăn 401 (lỗi dừng) → mất lượt.
+  Nay: hỏi máy chủ (user/me) lúc bắt đầu, T-3 phút, và ngay sau đo giờ (~T-5s); token phải
+  còn hạn qua hết cửa sổ bắn +60s; bị 401 giữa lúc đặt → đăng nhập lại, bắn lại 1 lần.
+  `/api/login` và sửa cấu hình bị chặn (409) khi đang hẹn giờ.
+- ticket-info lỗi vẫn book → chắc chắn 1321 (dừng hẳn). Nay không bao giờ book khi ticket-info
+  chưa 200; ticket-info đón đầu rải mốc 0,2/2/4s, 2 lệnh xem về trước thì đi phễu ngay.
+- Sai số đo giờ không được dùng → nay lùi giờ bắn khi sai số > fire_bias; đo giờ có hạn chót.
+- POST đặt không rõ kết quả rồi 1102 → báo "rất có thể đã đặt được", không báo thua.
+- Mã sân ưu tiên so khớp thống nhất (`catalog.court_rank`, không phân biệt hoa/thường, nhận
+  viết tắt "CL06"); bỏ `fast_path`/`resolve_options_fast` (luôn 1321); mã lỗi dạng chuỗi → số;
+  chặn "Kiểm tra sân trống" trong 08:25–08:31.
+- Chạy thật `main._run_one` (giờ bắn = bây giờ + 25s) → đặt được sau 1,1s → đã hủy
+  (txn 5615388/#2473383).
+
+## 4k. 🧪 "PHỄU" NHỚ GÌ, BAO LÂU (2026-10-29 17:04–17:31, script `.analysis/probe_preview*.py`,
+`probe_book*.py`). Đặt được đều HỦY: 5617014/#2473708, 5617196/#2473721.
+
+- **Khung mở đặt: 08:30–17:30.** 17:30:49 mọi lệnh xem trả 1059 (trước 8:30 cũng vậy).
+- Gate của ticket-info nhớ **theo TÀI KHOẢN** (phiên A xem, phiên B đăng nhập mới — A đã 401 —
+  B ticket-info không xem vẫn 200) và **theo KHUNG GIỜ (ngày + giờ), không theo khu** (xem
+  16:00 S1 → ticket-info 16:00 S2 = 200, 14:00 Tonkin = 1321; xem ngày 29/10 → ticket-info
+  30/10 = 1321).
+- Nhớ **≥ 10 phút** (xem, chờ 600s, ticket-info 200). Qua đêm: CHƯA biết.
+- Ngày CHƯA mở (31/10): xem trả 200 bình thường; ticket-info trả 200 kể cả KHÔNG xem (gate
+  không áp). `book` cho ngày chưa mở: KHÔNG thử (lách `maxNumberOfDaysReservation`).
+- `book` bị 1321 **KHÔNG hỏng phiên**: ngay sau đó ticket-info 200 → book thành công.
+- `book` thẳng 30s sau ticket-info (không gọi gì giữa) → **thành công**. 90s sau, có xem khung
+  khác ở giữa → 1321 (chưa tách được: hết hạn hay bị lượt xem khác đè).
+- ⇒ "ticket-info tối hôm trước, 08:30 chỉ book" gần như không được. Hướng còn mở: xem khung
+  trước 17:30 hôm trước, 08:30:00 bắn ticket-info → book ngay (bỏ chờ 2 lệnh xem). Cần biết:
+  (1) gate nhớ ~15h không; (2) lượt xem lúc ngày chưa mở có tính sau khi mở không. Mồi sẵn
+  cho sáng 30/10: đã xem 30/10 20:00 S1 (17:27) và 31/10 16:00 S1 (17:29) — sau cuộc đua,
+  ticket-info 2 khung này (không xem lại) sẽ trả lời (1) và (2).
+- **Đã áp dụng (A):** khung đã "xem" (places OK hoặc ticket-info 200) -> các khu còn lại của
+  khung đó KHÔNG gọi places: dựng sân từ ID cố định, ticket-info -> book luôn. Đón đầu bị 930
+  -> thử ngay sân khác cùng khung, không chờ 2 lệnh xem về. Đánh đổi: sân đã kín vẫn tốn 1
+  lượt book (ngân sách 3). Test: `tests/test_booking.py` SameFrameJumpTests.
 
 ## 5. Cơ chế giờ/quota đặt sân (đã xác nhận qua test thật)
 
@@ -349,12 +536,12 @@ thấy code 1321 trong log.
 - `booking-time` trả 7 khung/ngày cho sân CL (id=78): 06-08, 08-10, 10-12, 14-16, 16-18,
   18-20 (thường full sớm), 20-21. Mỗi khung có `timeConstraintId` + `fromTime`/`toTime` +
   `isFull`.
-- **CẦN XÁC NHẬN:** thời điểm chính xác slot cho ngày mai "mở" (để đặt `fire_at`). Giả
-  thuyết: mở lúc 8:30 sáng, hoặc đúng mốc 24h trước giờ chơi. Xác nhận khi dùng thật.
+- ✅ **ĐÃ XÁC NHẬN (2026-07-23):** slot ngày mai **mở đúng 08:30 sáng** — dùng làm `fire_at`
+  (tool để mặc định `open_time=08:30` + bias 700ms là đúng).
 
 ---
 
-## 4b. 🎯 PHÁT HIỆN LỚN: server KHÔNG kiểm tra `cs` (2026-07-05)
+## 4b. Thử nghiệm lịch sử với `cs` (2026-07-05; kết luận được sửa 2026-10-26)
 
 Đã tấn công `cs` theo nhiều mũi:
 - Brute-force 99.412 chuỗi literal trong `libapp.so` × 216 định dạng dữ liệu (SHA256 +
@@ -372,17 +559,12 @@ Gửi request đặt với **placeId giả (999999)** kèm 4 biến thể `cs`:
 | **KHÔNG có field cs** | y hệt |
 | `cs = "x"` | y hệt |
 
-→ **Cả khi bỏ hẳn field `cs`, server vẫn xử lý bình thường tới bước tra slot** và chỉ báo
-lỗi về slot giả — KHÔNG hề có lỗi về checksum/chữ ký. **Kết luận: server bỏ qua `cs` hoàn
-toàn. `cs` chỉ là "phòng thủ hình thức" phía client.**
+Các biến thể cùng trả lỗi sân giả chỉ chứng minh server có thể kiểm tra sân trước
+chữ ký. Chúng không xác nhận server bỏ qua `cs` trên request hợp lệ.
 
-→ **KHÔNG cần reverse-engineer `cs`.** Tool chỉ cần gửi request đặt với `cs` bất kỳ (hoặc
-bỏ luôn) + các field slot đúng. **Kiến trúc sniper HTTP thuần khả thi hoàn toàn như kế
-hoạch ban đầu.** 🎉
-
-*(Xác nhận cuối cùng nên làm trong lần đặt thật đầu tiên: đặt slot mong muốn với `cs` rác;
-nếu thành công → chắc chắn 100%. Test này chưa chạy được vì chạm slot thật trên production,
-cần sự cho phép rõ ràng của người dùng.)*
+Đã thay `cs` ngẫu nhiên bằng thuật toán khôi phục từ APK; không tiếp tục dùng các
+request có chữ ký rác để kết luận khả năng đặt sân. Bằng chứng hiện tại ở
+[apk-analysis.md](apk-analysis.md).
 
 ---
 

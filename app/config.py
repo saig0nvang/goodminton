@@ -19,7 +19,14 @@ def _only_known(cls, data: dict) -> dict:
     return {k: v for k, v in (data or {}).items() if k in names}
 
 
-def compute_schedule(open_time: str = "08:30", bias_ms: int = 700, now=None) -> tuple[str, str]:
+def _migrate_sniper(data: dict) -> dict:
+    """700ms là mặc định cũ của fire_bias_ms (UI không cho chỉnh) -> chuyển sang mặc định mới."""
+    if data.get("fire_bias_ms") == 700:
+        data["fire_bias_ms"] = 50
+    return data
+
+
+def compute_schedule(open_time: str = "08:30", bias_ms: int = 50, now=None) -> tuple[str, str]:
     """Tự tính (fire_at_iso, play_date) theo quy tắc mặc định của hệ thống:
     mở lúc `open_time` hàng ngày, đặt HÔM NAY cho slot NGÀY MAI.
 
@@ -36,6 +43,20 @@ def compute_schedule(open_time: str = "08:30", bias_ms: int = 700, now=None) -> 
     fire_at = fire_open + timedelta(milliseconds=bias_ms)
     play_date = (fire_open + timedelta(days=1)).strftime("%Y-%m-%d")
     return fire_at.isoformat(), play_date
+
+
+def pending_dates(dates: list[str], now=None) -> list[str]:
+    """Ngày chơi còn đặt được: sau hôm nay (giờ VN), đúng dạng YYYY-MM-DD, bỏ trùng, tăng dần."""
+    from datetime import date, datetime, timedelta, timezone
+    today = (now or datetime.now(timezone(timedelta(hours=7)))).date()
+    out = set()
+    for d in dates:
+        try:
+            if date.fromisoformat(d) > today:
+                out.add(d)
+        except (TypeError, ValueError):
+            pass
+    return sorted(out)
 
 
 def compute_fire_at(play_date: str, open_time: str, days_ahead: int, bias_ms: int) -> str:
@@ -92,6 +113,26 @@ class Target:
     area_names: list[str] = field(default_factory=list)
     # Ưu tiên mã sân cụ thể (vd ["VHSMC_CL03"]); để trống = nhận bất kỳ sân trống.
     court_codes: list[str] = field(default_factory=list)
+    # Hàng đợi nhiều ngày chơi (YYYY-MM-DD). Mỗi ngày bắn lúc open_time của hôm trước; xong
+    # ngày nào (đặt được hay không) thì bỏ khỏi hàng đợi. `date` = ngày kế tiếp sẽ bắn.
+    dates: list[str] = field(default_factory=list)
+    # Cài riêng theo ngày: {"YYYY-MM-DD": {"want_hours": [...], "area_names": [...]}}, chỉ có
+    # khi người dùng chỉnh riêng. Ngày không có ở đây (hoặc thiếu key) dùng giá trị chung ở trên.
+    overrides: dict[str, dict] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.dates and self.date:
+            self.dates = [self.date]   # cấu hình cũ chỉ có 1 ngày
+
+    def for_date(self, day: str) -> "Target":
+        """Mục tiêu của MỘT ngày: cài riêng của ngày đó (nếu có) đè lên cài chung."""
+        o = self.overrides.get(day, {})
+        return Target(
+            utility_id=self.utility_id, date=day,
+            want_hours=list(o.get("want_hours", self.want_hours)),
+            area_names=list(o.get("area_names", self.area_names)),
+            court_codes=list(self.court_codes),
+        )
 
 
 @dataclass
@@ -100,11 +141,39 @@ class SniperSettings:
     auto_schedule: bool = True      # True = tự tính "8:30 gần nhất, đặt cho hôm sau" theo giờ hiện tại
     open_time: str = "08:30"        # giờ mở đăng ký hàng ngày "HH:MM" (giờ VN)
     days_ahead: int = 1             # (chế độ ngày thủ công) đặt trước mấy ngày
-    fire_bias_ms: int = 700         # lệch trễ so với open_time để tránh bắn trước giờ mở
+    # Lệch trễ so với open_time. Từng là 700ms vì đo giờ server chỉ chính xác ±1s; nay đo
+    # chính xác ~nửa RTT (timesync.measure_offset_precise) nên chỉ cần trễ chút để không vào
+    # trước giờ mở — vào hàng chờ của server sớm hơn (2026-10-29: chuỗi đặt mất 11s lúc 08:30).
+    # Lỡ sớm thì nhận 1059 và thử lại sau 0,15s.
+    fire_bias_ms: int = 50
     lead_ms: int = 0                # bắt đầu bắn sớm trước T-0 bao nhiêu ms
     burst_window_ms: int = 15000    # tổng cửa sổ bắn tối đa
     burst_interval_ms: int = 850    # khoảng cách giữa 2 phát (giãn để né rate-limit per-endpoint)
-    max_attempts: int = 5           # trần số phát
+    max_attempts: int = 3           # trần số phát (khớp ngân sách 3 request/endpoint/60s)
+    # Rate-limit thật: 3 request/endpoint/60s (docs/api_notes.md mục 4c). TỔNG số lệnh POST
+    # /booking trong 1 phiên bắn không được vượt số này, nếu không server trả "chỉ được đặt
+    # một tiện ích trong vòng 60s" và phá hỏng phần còn lại của cửa sổ bắn.
+    book_budget: int = 3
+    # True = lúc bắn GỌI booking-time + places LIVE để lấy đúng timeConstraintId/placeId +
+    # trạng thái trống THẬT từ server rồi mới POST (giống app). False = đút mã cứng (0 API,
+    # nhanh hơn nhưng RỦI RO: mã 18:00->591 chưa kiểm chứng, và đặt mù không biết sân trống).
+    # Bằng chứng 2026-07-11: đút mã cứng bị 930 "hết chỗ" OAN dù slot còn trống (đặt tay qua
+    # app OK ngay sau đó) -> để MẶC ĐỊNH True. Slot 18:00 không bị tranh tốc độ nên +400ms
+    # resolve live không ảnh hưởng.
+    live_resolve: bool = True
+    # ⚠️ MẶC ĐỊNH TẮT — đã thử 2026-10-27 và KHÔNG dùng được: bỏ booking-time/places để đi
+    # thẳng phễu làm server trả 1321. Server YÊU CẦU cả chuỗi giống app (booking-time →
+    # places → ticket-info → total-point) như "bằng chứng đã xem slot"; thiếu call nào ở đầu
+    # chuỗi -> ticket-info/book bị gắn cờ "thao tác bất thường". Giữ cờ + code để tài liệu
+    # hoá; nếu bật, có live-fallback nên phát sau vẫn đặt được (chỉ phí phát đầu). Xem booking.py.
+    fast_path: bool = False
+    # Đánh dấu "đã hẹn giờ" để khôi phục lịch nếu tiến trình bị restart (xem app/main.py).
+    armed: bool = False
+    # Cách đặt sân:
+    #   "http" = POST thẳng API (hiện gặp 1321; nguyên nhân chưa xác nhận bằng capture).
+    #   "ui"   = LÁI APP THẬT trên emulator qua accessibility CLI (chậm hơn nhưng app tự
+    #            kèm attestation nên KHÔNG dính 1321). Xem app/ui_booking.py + api_notes 4.
+    mode: str = "http"
 
 
 @dataclass
@@ -115,6 +184,16 @@ class AppConfig:
     # Header "device-id" mà app thật gửi kèm mọi request (dạng ANDROID_ID, 16 hex).
     # Sinh 1 lần và giữ cố định cho tài khoản này.
     device_id: str = field(default_factory=lambda: secrets.token_hex(8))
+    # Tuỳ chọn: ép vh.vinhomes.vn phân giải về IP này (bỏ qua DNS máy nếu DNS trỏ sai/chết).
+    # Để trống = dùng DNS hệ thống. Xem app/client.py::pin_host.
+    resolve_ip: str = ""
+    # "dart" = measured APK TLS profile; "chrome" = Chrome profile;
+    # "native" = httpx/OpenSSL HTTP/1.1.
+    # HTTP/1.1 khớp giao thức app; OpenSSL không có cùng TLS fingerprint với Dart.
+    transport: str = "dart"
+    # Optional SDK header source. "android" requires an already running APK/emulator,
+    # but performs no UI interaction; the tool submits the HTTP booking itself.
+    booking_tokens: str = "none"
 
     # ---- persistence ----
     @classmethod
@@ -125,8 +204,11 @@ class AppConfig:
         return cls(
             account=Account(**_only_known(Account, raw.get("account", {"phone": ""}))),
             target=Target(**_only_known(Target, raw.get("target", {}))),
-            sniper=SniperSettings(**_only_known(SniperSettings, raw.get("sniper", {}))),
+            sniper=SniperSettings(**_migrate_sniper(_only_known(SniperSettings, raw.get("sniper", {})))),
             device_id=raw.get("device_id") or secrets.token_hex(8),
+            resolve_ip=raw.get("resolve_ip", ""),
+            transport=raw.get("transport", "dart"),
+            booking_tokens=raw.get("booking_tokens", "none"),
         )
 
     def save(self) -> None:

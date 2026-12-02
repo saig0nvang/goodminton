@@ -25,6 +25,9 @@ class AttemptResult:
     success: bool
     message: str = ""
     retryable: bool = True
+    transaction_id: int | str | None = None
+    code: int | None = None             # mã lỗi nghiệp vụ của server (vd 930 hết chỗ)
+    retry_after: float | None = None    # giây chờ trước phát sau; None = burst_interval_ms
 
 
 class Logger(Protocol):
@@ -78,14 +81,19 @@ async def run(
 
     # Prewarm ngay trước khi vào cửa sổ bắn (giữ kết nối ấm).
     if prewarm is not None:
-        await _sleep_until(start_epoch - 0.5, offset)
+        # Sớm 2s và không bao giờ được làm trễ phát bắn: quá T-0,1s thì bỏ dở.
+        await _sleep_until(start_epoch - 2.0, offset)
         log("🔥 Prewarm kết nối...")
-        await prewarm()
+        try:
+            await asyncio.wait_for(prewarm(), timeout=max(0.05, start_epoch - 0.1 - server_now(offset)))
+        except asyncio.TimeoutError:
+            log("⚠️ Prewarm chưa xong sát giờ bắn — bỏ qua, bắn đúng giờ.")
 
     await _sleep_until(start_epoch, offset)
     log(f"🚀 BẮN! (T-0 = {datetime.fromtimestamp(fire_local):%H:%M:%S})")
 
-    deadline = start_epoch + settings.burst_window_ms / 1000.0
+    # A late start ("Đặt sân ngay" or a resumed session) still gets an attempt.
+    deadline = max(start_epoch, server_now(offset)) + settings.burst_window_ms / 1000.0
     last: AttemptResult = AttemptResult(success=False, message="chưa bắn phát nào")
 
     for i in range(1, settings.max_attempts + 1):
@@ -109,7 +117,8 @@ async def run(
             log(f"🛑 Dừng (lỗi không thể thử lại): {last.message}")
             return last
 
-        await asyncio.sleep(settings.burst_interval_ms / 1000.0)
+        wait = last.retry_after if last.retry_after is not None else settings.burst_interval_ms / 1000.0
+        await asyncio.sleep(wait)
 
     log(f"❌ Không đặt được. Kết quả cuối: {last.message}")
     return last

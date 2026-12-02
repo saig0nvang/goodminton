@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Goodminton · Mở khoá</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&subset=vietnamese&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <header class="bar">
+    <div class="mark">Goodminton</div>
+    <div class="where">Đặt sân cầu lông · Vinhomes Smart City</div>
+    <div class="sp"></div>
+    <div class="pill" data-tone="idle"><span class="dot"></span><span>Đang khoá</span></div>
+  </header>
+
+  <main class="gate">
+    <div class="head">
+      <h1>Mở khoá</h1>
+      <p>Trang riêng, cần mật khẩu</p>
+    </div>
+
+    <div class="gate-side">
+      <div class="slot" aria-hidden="true"></div>
+      <div class="tk" data-state="draft" aria-hidden="true">
+        <div class="tk-h"><span>PHIẾU NHÁP</span><span class="tk-sub">VHSC · GOODMINTON</span></div>
+        <div class="big">
+          <b>{{open_time}}</b>
+          <p><span>Gọi số lúc</span><strong>mỗi ngày</strong></p>
+        </div>
+        <div class="cut"></div>
+        <p class="foot">Mở khoá để chọn sân và lấy số</p>
+      </div>
+
+      <form class="gate-form" method="post" action="/login">
+        <label class="field"><small>Mật khẩu</small>
+          <input name="password" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu"
+                 required autofocus {{disabled}} /></label>
+        <button class="btn1" type="submit" {{disabled}}>Mở khoá <small>VÀO</small></button>
+        <p class="status-line" data-tone="{{tone}}" role="status"><span class="dot"></span><span>{{msg}}</span></p>
+      </form>
+    </div>
+  </main>
+</body>
+</html>
