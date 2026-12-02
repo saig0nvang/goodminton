@@ -70,7 +70,7 @@ Status quyết định: active | under review | replaced by #N
   7. Test mô phỏng server sai: `PeakCatalog` mặc định nay theo M1; kiểu "server xong ticket-info trước" chỉ còn ở test riêng.
   8. Prewarm 3 → 4 kết nối (`app/main.py`).
   9. Probe P-order (A17): **chưa chạy, hỏi owner** — cần 1 lần đăng nhập (đá phiên app điện thoại) và một khung chưa ticket-info trong ngày.
-  10. Code trên VPS: VPS (`vps2`) chạy code cũ 33 ngày, không hẹn giờ; thay đổi chưa commit, không ở branch `spike/`. Deploy **chờ owner duyệt**. Lý do không tách `spike/`: owner yêu cầu áp dụng thẳng; `pipeline=False` là đường lùi một dòng.
+  10. Code trên VPS: VPS (`vps2`) chạy code cũ 33 ngày, không hẹn giờ; thay đổi chưa commit, không ở branch `spike/`. Lý do không tách `spike/`: owner yêu cầu áp dụng thẳng; `pipeline=False` là đường lùi một dòng. **Đã deploy** 2026-12-02 theo owner ("deploy lên vps2 đi"): commit 22acf2d + sửa `ops/vps-setup.sh` giữ cổng 8001 của unit đã cài (bản cũ ghi đè về 8000 → hỏng nginx `goodminton.tobicoo.io.vn`). Service systemd chạy lại, /login công khai 200. Bản cũ sao lưu ở `~/goodminton-backup-20261202` trên VPS.
 - **Decision:** giữ nối đuôi (A) trong code, sửa 5a/5b/tài liệu/test/prewarm; owner chọn A ("giữ nguyên như bây giờ đi") — quyết bởi: agent (phần sửa), owner (phạm vi)
 - **Owner đã được báo:** có (tóm tắt 2026-12-02 chiều)
 - **Outcome** (điền sau): log 08:30 kế tiếp — book nối đuôi trả gì, book thật gửi lúc T+?

@@ -9,7 +9,9 @@
 set -euo pipefail
 
 APP_DIR=$(cd "$(dirname "$0")/.." && pwd)
-PORT=8000
+UNIT_DIR=~/.config/systemd/user
+# Giữ cổng của unit đã cài (vps2: 8001, nginx trỏ vào đó); chưa cài thì 8000. Ép bằng PORT=...
+PORT=${PORT:-$(grep -oP -- '--port \K[0-9]+' "$UNIT_DIR/goodminton.service" 2>/dev/null || echo 8000)}
 SUDO=$([[ $EUID == 0 ]] && echo "" || echo sudo)
 WITH_TAILSCALE=0
 [[ ${1:-} == --tailscale ]] && WITH_TAILSCALE=1
@@ -31,11 +33,11 @@ for f in config.json .secret.key; do
   if [[ -f $f ]]; then chmod 600 "$f"; else echo "⚠️  Chưa có $f — nhập tài khoản trên web sau."; fi
 done
 
-echo "==> systemd service"
-UNIT_DIR=~/.config/systemd/user
+echo "==> systemd service (cổng $PORT)"
 mkdir -p "$UNIT_DIR"
 # File gốc trỏ %h/Documents/goodminton (đường dẫn trên laptop) -> đổi sang thư mục thật.
-sed "s#%h/Documents/goodminton#$APP_DIR#g" ops/goodminton.service > "$UNIT_DIR/goodminton.service"
+sed -e "s#%h/Documents/goodminton#$APP_DIR#g" -e "s#--port 8000#--port $PORT#" \
+  ops/goodminton.service > "$UNIT_DIR/goodminton.service"
 if [[ $(loginctl show-user "$USER" -p Linger --value 2>/dev/null) != yes ]]; then
   $SUDO loginctl enable-linger "$USER"
 fi
