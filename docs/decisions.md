@@ -49,15 +49,16 @@ Status quyết định: active | under review | replaced by #N
 ## #009 — [2026-12-02] Thí nghiệm 08:30 ngày 3/12: nối đuôi lúc nghẽn (M1) và 930 giả (H2)
 
 **Status:** đã hẹn — timer `goodminton-peak-exp` trên vps2 chạy 08:26 (VN) 3/12, bắn 08:30:00,05 + phần lùi theo sai số đo giờ. Lịch bắn 18h thật ngày 3/12 đã gỡ (service `/api/stop`, laptop `armed=false`).
-**Nguồn:** owner — "mai chỉ dùng để thử thôi, không cần thực sự cố đặt được sân"; "18h tonkin nối đuôi để test hướng mới ... nếu không được thì thử nối đuôi tonkin 10h, nếu không được thì đi đủ phễu tonkin 10h". Cách cài đặt là `[agent]`.
-**Approach:** `.analysis/peak_experiment.py` (không thuộc repo, không đụng code bắn thật). Ngày chơi 4/12, cùng sân Tonkin CL06:
-  1. T+0 booking-time ∥ places 18:00 ∥ places 10:00; T+0,2 ticket-info 18:00 (2 lệnh xem còn bay), T+0,3 book 18:00 **nối đuôi**, không book lại.
-  2. Không đặt được → 10:00 nối đuôi. 3. Không đặt được → 10:00 đủ phễu (ticket-info 200 rồi book).
+**Nguồn:** owner — "mai chỉ dùng để thử thôi, không cần thực sự cố đặt được sân"; ban đầu "18h tonkin nối đuôi ... nối đuôi tonkin 10h ... đủ phễu tonkin 10h", sau đó (21:2x 2/12) "làm theo cách trong ảnh đi" = 18h đi như tool thật, 10h nối đuôi, 10h đủ phễu. Cách cài đặt là `[agent]`.
+**Approach:** `.analysis/peak_experiment.py` (không thuộc repo). Ngày chơi 4/12, cùng sân Tonkin CL06:
+  1. Lượt 1 — 18:00 chạy **code thật**: `sniper.run` + `make_resolve_book_attempt(pipeline=False, book_budget=1)` (booking-time ∥ places 18:00 ở T+0, ticket-info đón đầu T+0,2, về 200 mới book, dùng lại lệnh đón đầu nếu 2 lệnh xem về trước; 1059 thì thử lại sau 0,3s). Khác bản deploy: nối đuôi tắt, chỉ Tonkin CL06, `TICKET_INFO_LIMIT=3` (chừa 2 cho 10h). Song song từ T+0, script gửi places 10:00 Tonkin.
+  2. Lượt 2 — không đặt được → 10:00 **nối đuôi** (book 0,1s sau ticket-info). 3. Lượt 3 — không đặt được → 10:00 **đủ phễu** (ticket-info 200 rồi book).
   4. ~65s sau lệnh book đầu: places 18:00 Tonkin + MIK, sân trống → ticket-info → book.
-  18:00 đặt được → giữ, dừng. 10:00 đặt được → hủy ngay. Book giữ ≤3/60s (chờ cửa sổ nếu bắn sớm 1059 làm tốn lượt; log ghi rõ).
+  18:00 đặt được → giữ, dừng. 10:00 đặt được → hủy ngay. Đếm chung mọi lệnh qua hook httpx: book ≤3, ticket-info ≤5, places ≤3 mỗi 60s.
 **Dựa vào giả định:** A2, A3, A4, A6 (gate theo khung: places 10:00 ở T+0 đủ cho ticket-info 10:00), A8, A9, A11.
-**Đọc kết quả:** 10:00 (hoặc 18:00) đặt được → bác H2, 930 ở 18h là thua thật (H1). 10:00 đủ phễu 930 trong khi places 10:00 báo trống → ủng hộ H2. Book nối đuôi 1321 → M1 đúng lúc nghẽn (tắt nối đuôi theo kill criteria #008). Log: `~/goodminton/peak-experiment-2026-12-03.log` + journal `goodminton-peak-exp`.
-**Thử trước:** chạy khô 3 kịch bản máy chủ giả (h1, h2, m1ok); thử khói thật 21:09 2/12 (ngoài giờ mở → 1059 như dự kiến): đăng nhập, đo giờ ±192ms, hâm nóng, bắn T+0, hook log body + cf-ray/Date đều chạy.
+**Đọc kết quả:** lượt 1 = tốc độ thật của code (bản tắt nối đuôi) lúc nghẽn: book gửi lúc T+?, có dùng lại lệnh đón đầu không, kết quả. 10:00 (hoặc 18:00) đặt được → bác H2 (930 ở 18h là thua thật, H1). Book 10:00 qua cổng mà 930 trong khi places 10:00 báo CL06 trống → ủng hộ H2. Lượt 2 bị 1321 → M1 đúng lúc nghẽn (tắt nối đuôi theo kill criteria #008). Log: `~/goodminton/peak-experiment-2026-12-03.log` + journal `goodminton-peak-exp`.
+**Không kiểm được:** đường nối đuôi của code thật lúc nghẽn (lượt 2 là script; code thật nối đuôi mới chạy thật lúc vắng 14:44–14:45); nhảy mù sau 930 (chỉ 1 sân); service deploy chạy trọn một phát (thí nghiệm là tiến trình riêng, dùng chung `sniper.run`/`booking.py` nhưng không qua `main._run_one`).
+**Thử trước:** chạy khô 4 kịch bản máy chủ giả (h1, h2, m1ok, early1059) — lượt 1 chạy code thật trên máy chủ giả; thử khói thật 21:29 2/12 (ngoài giờ → 1059): đăng nhập, đo giờ ±170ms, hâm nóng 4/4, `sniper.run` bắn T+0 và thử lại 1059, hook log body + cf-ray/Date đều chạy. Ghi nhận phụ: ngoài giờ mở, ticket-info trả 1321 (không phải 1059).
 **Sau thí nghiệm:** owner hẹn lại các ngày tiếp theo trên web như thường (code bắn thật giữ nguyên, nối đuôi bật).
 
 ## #008 — [2026-12-02] Book nối đuôi ticket-info (quyết bởi owner)
