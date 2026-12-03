@@ -51,7 +51,7 @@ Status quyết định: active | under review | replaced by #N
 
 ## #010 — [2026-12-03] [agent] Đợt thử muộn sau phát T+0
 
-**Status:** active (đang làm, deploy trước phát 4/12 08:30; hạn chốt 07:30 4/12, quá hạn thì giữ bản 22acf2d)
+**Status:** active — deploy vps2 3/12 09:16 (77c3f57, code trùng md5 với laptop). Sau restart lịch tự khôi phục đúng: ngày chơi 5/12, 18:00, MIK + Tonkin, bắn 2026-12-04 08:30:00,05, nối đuôi bật ở phát T+0. Test 95/95 (14 test mới, gồm chạy khô `_run_one`). Quay lại bản cũ: deploy 22acf2d hoặc `late_waves=0`.
 **Approach:** phát T+0 (`sniper.run` + `make_resolve_book_attempt`, nối đuôi bật theo #008) giữ nguyên. Nó thất bại (trừ 401, 1102) thì `_run_one` chờ ≥61s kể từ khi phát T+0 kết thúc (cửa sổ rate-limit 60s đã sạch) rồi chạy `booking.late_retry`: trạng thái mới (thử lại cả sân đã 930), booking-time → mỗi khung: places mọi khu → sân trống: ticket-info 200 rồi mới book (tuần tự, không nối đuôi, không đón đầu). Tối đa 2 đợt (~T+75s, ~T+140s); đợt 2 chỉ chạy khi đợt 1 thấy sân trống mà không đặt được. places 1102 → dừng, báo có thể đã đặt được. Không sửa `make_resolve_book_attempt` và test cũ.
 **Dựa vào giả định:** L1 (real-probe 1/1), A2, A3, A4, A6 (một khung tại một thời điểm — late_retry xem từng khung rồi ticket-info ngay, né H4), A8.
 **Kill criteria:** ≥3 phiên 08:30 mà đợt muộn thấy sân trống nhưng đều bị 930/1321 → xem lại (H3 giữ chỗ / H2). Đợt muộn làm hỏng phát T+0 hoặc tốn lượt khiến 1321 oan → tắt (`late_waves=0`). Muốn canh quá vài phút → hỏi owner (owner đã bác "canh sân nhả").
