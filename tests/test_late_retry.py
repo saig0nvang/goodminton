@@ -194,7 +194,8 @@ class RunOneLateWaveTests(unittest.IsolatedAsyncioTestCase):
 
         fire = datetime.now(timezone(timedelta(hours=7))) + timedelta(seconds=1)
         cfg = SimpleNamespace(
-            sniper=settings(fire_at_iso=fire.isoformat(), late_waves=2),
+            # Đợt muộn chỉ có ở đường cũ (single_shot=False) từ #012.
+            sniper=settings(fire_at_iso=fire.isoformat(), late_waves=2, single_shot=False),
             booking_tokens="none", device_id="x", transport="dart",
             account=SimpleNamespace(phone="0900000000", get_password=lambda: "pw"))
         with patch.object(main.client_mod, "make_client", lambda **k: FakeClient()), \

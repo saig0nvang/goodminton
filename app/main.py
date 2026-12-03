@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import client as client_mod
 from .auth import Auth, LoginError
-from .booking import Booking, late_retry, make_resolve_book_attempt
+from .booking import Booking, late_retry, make_resolve_book_attempt, make_single_shot_attempt
 from .booking_tokens import AndroidBookingTokens, BookingTokenError
 from .catalog import QUOTA_EXCEEDED_CODE, ApiError, Catalog
 from .config import (
@@ -29,7 +29,7 @@ from .config import (
 )
 from .gate import GateMiddleware, router as gate_router
 from .sniper import AttemptResult, parse_fire_at, run
-from .timesync import measure_offset_precise
+from .timesync import measure_offset_precise, server_now
 from .session import clear_token, load_token, save_token
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -706,22 +706,31 @@ async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
                 ok = sum(not isinstance(r, BaseException) for r in results)
                 log(f"🔥 Đã hâm nóng {ok}/4 kết nối, sẵn sàng bắn khi API mở.")
 
-            # attempt tự resolve + đặt ngay tại T-0 (retry xuyên lỗi 1059 tới khi API mở).
-            attempt_fn = make_resolve_book_attempt(
-                catalog, booking, target, log=log,
-                book_budget=cfg.sniper.book_budget,
-            )
-            result = await run(fire_epoch, offset, attempt_fn, cfg.sniper, log, prewarm=prewarm)
+            # Mốc T-0 danh nghĩa (08:30:00 giờ server, chưa cộng bias/shift) cho chế độ một phát.
+            t0_server = parse_fire_at(cfg.sniper.fire_at_iso) - cfg.sniper.fire_bias_ms / 1000
+
+            def _make_attempt():
+                if cfg.sniper.single_shot:
+                    # Owner: "Chỉ một phát duy nhất" — đúng 1 lệnh book ở T+single_book_at_s (#012).
+                    return make_single_shot_attempt(
+                        catalog, booking, target, clock=lambda: server_now(offset) - t0_server, log=log,
+                        book_at_s=cfg.sniper.single_book_at_s)
+                # attempt tự resolve + đặt ngay tại T-0 (retry xuyên lỗi 1059 tới khi API mở).
+                return make_resolve_book_attempt(catalog, booking, target, log=log,
+                                                 book_budget=cfg.sniper.book_budget)
+
+            if cfg.sniper.single_shot:
+                log(f"🎯 Chế độ MỘT PHÁT: xem sân + ticket-info từ T+0, book đúng 1 lần lúc "
+                    f"T+{cfg.sniper.single_book_at_s:.1f}s, không thử lại.")
+            result = await run(fire_epoch, offset, _make_attempt(), cfg.sniper, log, prewarm=prewarm)
             if result.code == 401:
-                # Token bị đá giữa lúc đặt (đăng nhập app/máy khác) -> đăng nhập lại, bắn lại 1 lần.
+                # Token bị đá TRƯỚC lệnh book (đăng nhập app/máy khác) -> đăng nhập lại, bắn lại 1 lần.
                 log("⚠️ Token bị hủy giữa lúc đặt -> đăng nhập lại và bắn lại ngay.")
                 auth.token = None
                 _saved_token["token"] = None
                 if await _ensure_logged_in(auth, http, log, time.time()):
-                    attempt_fn = make_resolve_book_attempt(
-                        catalog, booking, target, log=log, book_budget=cfg.sniper.book_budget)
-                    result = await run(time.time() + offset, offset, attempt_fn, cfg.sniper, log)
-            if not result.success and result.code not in (401, QUOTA_EXCEEDED_CODE):
+                    result = await run(time.time() + offset, offset, _make_attempt(), cfg.sniper, log)
+            if not cfg.sniper.single_shot and not result.success and result.code not in (401, QUOTA_EXCEEDED_CODE):
                 result = await _late_waves(catalog, booking, target, cfg.sniper, log, result)
             _store_result("success" if result.success else "failed", result.message, target, result.transaction_id)
     except asyncio.CancelledError:

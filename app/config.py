@@ -159,6 +159,11 @@ class SniperSettings:
     # -> book. 3/12 sân 18:00 còn trống ở T+74,7s và đặt được. Đợt 2 chỉ chạy khi đợt 1 thấy sân
     # trống mà không đặt được. 0 = tắt. Owner đã bác "canh sân nhả" kéo dài -> giữ vài phút.
     late_waves: int = 2
+    # Một phát duy nhất (owner 3/12: "Chỉ một phát duy nhất", docs/decisions.md #012): xem sân +
+    # ticket-info từ T+0, book ĐÚNG 1 lần ở T+single_book_at_s (giờ server), không đợt muộn. Lúc 08:30
+    # mọi lệnh book trong ~12s đầu đều 930, nhiều lần là 930 giả. False = đường cũ (burst + đợt muộn).
+    single_shot: bool = True
+    single_book_at_s: float = 13.0
     late_retry_after_s: float = 61.0
     # True = lúc bắn GỌI booking-time + places LIVE để lấy đúng timeConstraintId/placeId +
     # trạng thái trống THẬT từ server rồi mới POST (giống app). False = đút mã cứng (0 API,
