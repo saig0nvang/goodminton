@@ -154,6 +154,12 @@ class SniperSettings:
     # /booking trong 1 phiên bắn không được vượt số này, nếu không server trả "chỉ được đặt
     # một tiện ích trong vòng 60s" và phá hỏng phần còn lại của cửa sổ bắn.
     book_budget: int = 3
+    # Đợt thử muộn sau phát T+0 thất bại (docs/decisions.md #010): chờ `late_retry_after_s` kể
+    # từ khi phát trước kết thúc (cửa sổ rate-limit 60s đã sạch) rồi xem lại từ đầu -> ticket-info
+    # -> book. 3/12 sân 18:00 còn trống ở T+74,7s và đặt được. Đợt 2 chỉ chạy khi đợt 1 thấy sân
+    # trống mà không đặt được. 0 = tắt. Owner đã bác "canh sân nhả" kéo dài -> giữ vài phút.
+    late_waves: int = 2
+    late_retry_after_s: float = 61.0
     # True = lúc bắn GỌI booking-time + places LIVE để lấy đúng timeConstraintId/placeId +
     # trạng thái trống THẬT từ server rồi mới POST (giống app). False = đút mã cứng (0 API,
     # nhanh hơn nhưng RỦI RO: mã 18:00->591 chưa kiểm chứng, và đặt mù không biết sân trống).

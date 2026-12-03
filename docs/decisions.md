@@ -23,7 +23,7 @@ Status quyết định: active | under review | replaced by #N
 | A3 | booking-time và places gọi song song được; ticket-info chỉ cần server đã xử lý xong 2 lệnh xem (gửi đón đầu sau ~0,2s) | [agent] | real-probe | api_notes §4h, §4i (giờ vắng); **cao điểm**: 08:30 ngày 30/10 và 31/10, ticket-info đón đầu gửi T+0,2s đều 200 (.analysis/vps-peak-runs-2026-10-29_31.log) |
 | A4 | Rate limit 3 lệnh/60s cho MỖI endpoint (1059 cũng tính) | [agent] | real-probe | api_notes §4c (2026-07-09); §4i: ticket-info có thể không bị giới hạn |
 | A5 | Mỗi tài khoản chỉ 1 phiên sống; đăng nhập nơi khác làm token cũ 401 | [agent] | real-probe | api_notes §4h (2026-10-29) |
-| A6 | Gate của ticket-info nhớ theo tài khoản + khung (ngày + giờ), không theo khu, ít nhất 10 phút | [agent] | real-probe | api_notes §4k (giờ vắng); **cao điểm**: nhảy mù 30/10 (CL05) và 31/10 (CL06) có ticket-info 200 mà không gọi places cho khu đó |
+| A6 | Gate của ticket-info nhớ theo tài khoản + khung (ngày + giờ), không theo khu, ít nhất 10 phút — **chỉ kiểm khi xem MỘT khung**, xem 2 khung xem H4 | [agent] | real-probe | api_notes §4k (giờ vắng); **cao điểm**: nhảy mù 30/10 (CL05) và 31/10 (CL06) có ticket-info 200 mà không gọi places cho khu đó |
 | A6b | Gate đó còn nhớ qua đêm (~15h) | [agent] | unverified | api_notes §4k — chưa có code nào dựa vào |
 | A7 | Lúc 08:30, khung đã "xem" thì sân khu khác cùng khung đi thẳng ticket-info → book không cần places (nhảy mù, quyết định #004) | [agent] | mock | tests/test_booking.py SameFrameJumpTests. Cao điểm 30–31/10: ticket-info 200 rồi book trả 930 (không 1321) — CHƯA chứng minh được vì server có thể xét 930 trước phễu (A12) |
 | A8 | Quota 1 sân/ngày/căn hộ (hết → 1102); đặt trước tối đa 1 ngày | [agent] | real-probe | api_notes §5 |
@@ -31,20 +31,50 @@ Status quyết định: active | under review | replaced by #N
 | A10 | Công thức `cs` khớp app 1.6.0 | [agent] | real-probe | app/checksum.py, STATE.md (khớp byte, 2026-10-26) |
 | A10b | `cs` vẫn đúng khi app Vinhomes ra bản mới | [agent] | unverified | — |
 | A11 | ID sân cố định (KNOWN_PLACE_UTILITY_IDS) + timeConstraintId/fromTime tự tính khớp server | [agent] | real-probe | api_notes §4h, §4i; cao điểm 30–31/10: booking-time thật trả đúng 591 cho 18:00. Cách giải thích "591 sai" ở §4f đã bị bác bỏ |
-| A12 | 930 lúc 08:30 = sân vừa bị người khác đặt (thua tốc độ) | [agent] | unverified | Mọi đòn bẩy tốc độ dựa vào đây. Bằng chứng ngược: 29/10 phát 2 places báo CL06 trống ở ~T+14s rồi book 930; 11/07 tool 930 nhưng owner đặt tay được. Tool chưa từng đặt được lúc 08:30 |
+| A12 | 930 lúc 08:30 = sân vừa bị người khác đặt (thua tốc độ) | [agent] | unverified | Mọi đòn bẩy tốc độ dựa vào đây. Bằng chứng ngược: 29/10 phát 2 places báo CL06 trống ở ~T+14s rồi book 930; 11/07 tool 930 nhưng owner đặt tay được. Tool chưa từng đặt được lúc 08:30 | · 3/12: không có book 18:00 sớm; 18:00 Tonkin còn trống ở T+74,7s rồi đặt được (MIK kín). Bằng chứng H2 từ khung 10:00 (places trống T+0,7s, 930 ở T+9,6/12,1s) là YẾU: 1102 không cho xem lại
 | A13 | Gate của book xét theo khung, không theo sân (ticket-info sân A đủ để book sân B cùng khung) | [agent] | unverified | Nếu đúng: gửi trước ticket-info cho sân dự phòng. Probe P1/P2 trong docs/reviews/2026-12-02-peak-0830-latency.md |
 | A14 | Phần mạng VPS↔server chiếm đáng kể trong RTT ~320ms | [agent] | unverified | Sai số đo giờ ±160ms. Chỉ đáng đo khi A12 đúng (probe P5) |
 | A16a | Ticket-info gửi SAU khi 2 lệnh xem đã về, book gửi δ≤250ms sau đó không chờ → book qua gate | [agent] | real-probe (vắng) | 2026-12-02 14:32 (`.analysis/probe_book_pipeline.py`, 3/12 14:00): δ=0 (CL10), 100ms (CL09), 250ms (CL08) đều ĐẶT ĐƯỢC, đã hủy #2567347/#2567349/#2567350. Đối chứng 14:33: book KHÔNG ticket-info (CL07 16:00) → 1321. Log: .analysis/probe-pipeline-2026-12-02.log |
 | A16b | Ticket-info đón đầu gửi khi 2 lệnh xem CÒN ĐANG BAY, book nối đuôi → book qua gate | [agent] | **bác bỏ** (1 lần, vắng) | 2026-12-02 14:45, code bắn thật (3/12 14:00 S2): ticket-info T+0,2s, book T+0,3s → book 1321 về T+539ms, ticket-info 200 về T+729ms, book lại ĐẶT ĐƯỢC T+1155ms (txn 5846547, đã hủy #2567367). Đây đúng là kiểu phát đầu lúc 08:30 |
-| M1 | Mô hình: book qua gate ⇔ phản hồi book về SAU phản hồi ticket-info (server ghi nhận ticket-info lúc trả lời) | [agent] | unverified (khớp 7/7 lần đo vắng) | docs/reviews/2026-12-02-book-pipeline-a16.md. Áp vào log 29–31/10 (ticket-info 1,0–4,1s, book 0,4–1,7s) → dự đoán 7/8 cặp nối đuôi bị 1321 lúc 08:30. Test `PeakCatalog` mặc định theo M1 |
+| M1 | Mô hình: book qua gate ⇔ phản hồi book về SAU phản hồi ticket-info (server ghi nhận ticket-info lúc trả lời) | [agent] | unverified (khớp 7/7 lần đo vắng) | docs/reviews/2026-12-02-book-pipeline-a16.md. Áp vào log 29–31/10 (ticket-info 1,0–4,1s, book 0,4–1,7s) → dự đoán 7/8 cặp nối đuôi bị 1321 lúc 08:30. Test `PeakCatalog` mặc định theo M1 | · 3/12: book 10:00 nối đuôi về TRƯỚC ticket-info mà nhận 930 — không đọc được khi A17 chưa biết; KHÔNG coi là bác M1
 | A17 | Server xét gate (1321) TRƯỚC khi xét hết chỗ (930) | [agent] | unverified | Chưa đúng thì một lần 930 lúc 08:30 không chứng minh được phễu đã qua (ảnh hưởng đọc A7, A12, A16). Probe P-order: book 1 sân đã kín, khung chưa từng ticket-info trong ngày, KHÔNG ticket-info → 1321 hay 930 |
 | A15 | Sân vừa hủy KHÔNG hiện trống lại ngay trong `places` | [agent] | real-probe | 2026-12-02 14:20: CL06 10:00 (3/12) hủy 14:20:01, tới 14:20:35 vẫn không trống; CL04 hủy 14:20:24, 14:20:35 chưa trống. CL06 hủy lúc 09:27 thì 14:19 đã trống. Độ trễ nhả chưa đo. Liên quan A12 và hướng "canh sân được nhả" |
+| H4 | Gate của ticket-info chỉ nhớ khung được xem GẦN NHẤT; xem khung khác thì khung cũ bị đè | [agent] | unverified | 3/12 08:30: places 10:00 (script) về sau places 18:00 → 3 ticket-info 18:00 đều 1321 kể cả sau khi xem xong; ticket-info 10:00 = 200; xem lại 18:00 ở T+74s → 200. Khớp §4k "90s sau, có xem khung khác ở giữa → 1321". Probe P-H4 (reviews/2026-12-03) cần ngày còn hạn mức. Đe doạ target nhiều giờ |
+| H5 | Lúc nghẽn ticket-info có thể bị 1321 vài giây dù 2 lệnh xem đã xong (gate không nhất quán giữa các node) | [agent] | unverified | Phương án thay cho H4 cùng dữ liệu 3/12; places 18:00 qua colo HAM, ticket-info qua FRA |
+| L1 | Thử muộn ~T+65s (xem lại → ticket-info 200 → book) đặt được 18:00 | [agent] | real-probe cao điểm 1/1 | 3/12: Tonkin CL06 trống ở T+74,7s, đặt được T+75,6s (txn 5849030, GIỮ); MIK CL05 đã kín cùng mốc. Chưa biết tần suất |
 
 ## Missed
 <!-- Owner ghi khi agent kẹt hoặc bám hướng sai mà kit KHÔNG kích hoạt.
      Một dòng: ngày — chuyện gì — lẽ ra là signal nào. -->
 
 ---
+
+## #010 — [2026-12-03] [agent] Đợt thử muộn sau phát T+0
+
+**Status:** active (đang làm, deploy trước phát 4/12 08:30; hạn chốt 07:30 4/12, quá hạn thì giữ bản 22acf2d)
+**Approach:** phát T+0 (`sniper.run` + `make_resolve_book_attempt`, nối đuôi bật theo #008) giữ nguyên. Nó thất bại (trừ 401, 1102) thì `_run_one` chờ ≥61s kể từ khi phát T+0 kết thúc (cửa sổ rate-limit 60s đã sạch) rồi chạy `booking.late_retry`: trạng thái mới (thử lại cả sân đã 930), booking-time → mỗi khung: places mọi khu → sân trống: ticket-info 200 rồi mới book (tuần tự, không nối đuôi, không đón đầu). Tối đa 2 đợt (~T+75s, ~T+140s); đợt 2 chỉ chạy khi đợt 1 thấy sân trống mà không đặt được. places 1102 → dừng, báo có thể đã đặt được. Không sửa `make_resolve_book_attempt` và test cũ.
+**Dựa vào giả định:** L1 (real-probe 1/1), A2, A3, A4, A6 (một khung tại một thời điểm — late_retry xem từng khung rồi ticket-info ngay, né H4), A8.
+**Kill criteria:** ≥3 phiên 08:30 mà đợt muộn thấy sân trống nhưng đều bị 930/1321 → xem lại (H3 giữ chỗ / H2). Đợt muộn làm hỏng phát T+0 hoặc tốn lượt khiến 1321 oan → tắt (`late_waves=0`). Muốn canh quá vài phút → hỏi owner (owner đã bác "canh sân nhả").
+
+### Pivot memo — 2026-12-03 (signal 5 sau thí nghiệm ngày 1)
+
+- **Signal:** 5 — thí nghiệm 08:30 ngày 3/12: ticket-info 18:00 bị 1321 ba lần; sân 18:00 Tonkin còn trống ở T+74,7s và đặt được ở bước 4.
+- **Evidence:** `.analysis/peak-experiment-2026-12-03.log`, `.analysis/probe-after-exp-2026-12-03.log`
+- **Review file:** docs/reviews/2026-12-03-peak-experiment-day1.md
+- **Verdict:** fix-implementation
+- **Điểm reviewer nêu & cách xử lý:**
+  1. Thêm đợt thử muộn trước 4/12 (Option A): **làm** — quyết định #010.
+  2. Không ghi "M1 sai": **đã làm** — M1 giữ unverified, kill criteria #008 giữ nguyên.
+  3. Lượt 1 bị nhiễu, Outcome #003/#008 còn trống, thêm H4/H5, A6 chỉ một khung: **đã làm** (bảng Assumptions, #009).
+  4. Cập nhật A12, bằng chứng H2 từ 10:00 là yếu: **đã làm**.
+  5. Yêu cầu cho đợt muộn (trạng thái mới, tuần tự, `need_until`, không chạy khi đặt được/1102, ở tầng `_run_one`, không nới test cũ): **làm đủ**. Riêng "POST không rõ kết quả": không truyền trạng thái ra ngoài; đợt muộn tự dừng khi places trả 1102 (đã đặt) — 3/12 xác nhận places trả 1102 sau khi đặt.
+  6. Deploy có hạn chốt, chạy khô `_run_one` với server giả, kiểm log khôi phục lịch: **làm**.
+  7. Đợt muộn chỉ vài phút: **làm** — tối đa 2 đợt, kết thúc ~T+150s.
+  8. Báo owner vé 4/12 giữ / do script đặt / probe ngày 4/12 bị chặn: **đã báo** (tóm tắt 3/12).
+  9. H4 đe doạ target nhiều giờ: ghi vào H4; báo owner khi họ thêm ca dự phòng.
+- **Decision:** Option A — quyết bởi: agent (thay đổi gọn trong `_run_one` + một hàm trong `booking.py`, đảo ngược được)
+- **Owner đã được báo:** có (tóm tắt cuối)
+- **Outcome** (điền sau):
 
 ## #009 — [2026-12-02] Thí nghiệm 08:30 ngày 3/12: nối đuôi lúc nghẽn (M1) và 930 giả (H2)
 
@@ -59,6 +89,7 @@ Status quyết định: active | under review | replaced by #N
 **Đọc kết quả:** lượt 1 = tốc độ thật của code (bản tắt nối đuôi) lúc nghẽn: book gửi lúc T+?, có dùng lại lệnh đón đầu không, kết quả. 10:00 (hoặc 18:00) đặt được → bác H2 (930 ở 18h là thua thật, H1). Book 10:00 qua cổng mà 930 trong khi places 10:00 báo CL06 trống → ủng hộ H2. Lượt 2 bị 1321 → M1 đúng lúc nghẽn (tắt nối đuôi theo kill criteria #008). Log: `~/goodminton/peak-experiment-2026-12-03.log` + journal `goodminton-peak-exp`.
 **Không kiểm được:** đường nối đuôi của code thật lúc nghẽn (lượt 2 là script; code thật nối đuôi mới chạy thật lúc vắng 14:44–14:45); nhảy mù sau 930 (chỉ 1 sân); service deploy chạy trọn một phát (thí nghiệm là tiến trình riêng, dùng chung `sniper.run`/`booking.py` nhưng không qua `main._run_one`).
 **Thử trước:** chạy khô 4 kịch bản máy chủ giả (h1, h2, m1ok, early1059) — lượt 1 chạy code thật trên máy chủ giả; thử khói thật 21:29 2/12 (ngoài giờ → 1059): đăng nhập, đo giờ ±170ms, hâm nóng 4/4, `sniper.run` bắn T+0 và thử lại 1059, hook log body + cf-ray/Date đều chạy. Ghi nhận phụ: ngoài giờ mở, ticket-info trả 1321 (không phải 1059).
+**Kết quả ngày 1 (3/12):** lượt 1 KHÔNG đo được code thật — cả 3 ticket-info 18:00 bị 1321, nhiều khả năng do chính places 10:00 song song của script (H4) → Outcome #003/#008 vẫn trống. Lượt 2/3: 10:00 bị 930 hai lần (đọc phụ thuộc A17; H2 yếu). Bước 4 (T+75s) đặt được 18:00 Tonkin 4/12, GIỮ (txn 5849030). Hai dòng tự kết luận cuối log ("M1 SAI", "H2 ỦNG HỘ") không có cơ sở — reviews/2026-12-03. Lỗi thiết kế: bước 4 đặt 18:00 trước khi xem lại 10:00 nên mất cơ hội kiểm 930 (sau khi đặt, places trả 1102).
 **Ngày 2 (owner: "thêm 1 ngày" để kiểm book nối đuôi bằng code thật, "hẹn luôn từ bây giờ trên vps"):** service vps2 đã hẹn lúc 21:37 2/12 — ngày chơi 5/12, 18:00, MIK + Tonkin, bắn 2026-12-04 08:30:00,05, nối đuôi BẬT (bản deploy 22acf2d), đăng nhập lại ở T-3 phút. Không phụ thuộc kết quả ngày 1: kể cả lượt 2 ngày 1 bị 1321, ngày 2 vẫn bật (giá: mất 1/3 lượt book + thêm một lần 1321; giờ book lại không đổi). Kill criteria #008 tính từ phát bắn thật này. Sau ngày 2 owner hẹn tiếp trên web.
 
 ## #008 — [2026-12-02] Book nối đuôi ticket-info (quyết bởi owner)

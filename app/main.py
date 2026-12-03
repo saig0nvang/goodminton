@@ -20,9 +20,9 @@ from fastapi.staticfiles import StaticFiles
 
 from . import client as client_mod
 from .auth import Auth, LoginError
-from .booking import Booking, make_resolve_book_attempt
+from .booking import Booking, late_retry, make_resolve_book_attempt
 from .booking_tokens import AndroidBookingTokens, BookingTokenError
-from .catalog import ApiError, Catalog
+from .catalog import QUOTA_EXCEEDED_CODE, ApiError, Catalog
 from .config import (
     AppConfig, SniperSettings, Target, _only_known, compute_fire_at, compute_schedule,
     pending_dates,
@@ -599,6 +599,32 @@ async def _run_session(cfg: AppConfig) -> None:
         log("— Kết thúc phiên —")
 
 
+async def _late_waves(catalog: Catalog, booking: Booking, target: Target, settings, log,
+                      first: AttemptResult) -> AttemptResult:
+    """Phát T+0 không đặt được -> tối đa `late_waves` đợt thử muộn (docs/decisions.md #010).
+    Mỗi đợt chờ `late_retry_after_s` kể từ khi đợt trước kết thúc để mọi lệnh cũ ra khỏi cửa sổ
+    rate-limit 60s. Đợt sau chỉ chạy khi đợt trước thấy sân trống mà không đặt được."""
+    waves = max(0, settings.late_waves)
+    result = first
+    if waves == 0:
+        return first
+    for wave in range(1, waves + 1):
+        log(f"⏳ Chưa đặt được ({result.message}) -> đợt thử muộn {wave}/{waves} sau "
+            f"{settings.late_retry_after_s:.0f}s (xem lại sân từ đầu).")
+        await asyncio.sleep(settings.late_retry_after_s)
+        log(f"🔁 Đợt thử muộn {wave}/{waves}: xem lại sân từ đầu.")
+        late, hope = await late_retry(catalog, booking, target, log=log)
+        if late.success:
+            log(f"✅ TRÚNG ở đợt thử muộn {wave}: {late.message}")
+            return late
+        result = AttemptResult(False, f"{first.message} · đợt muộn {wave}: {late.message}",
+                               retryable=False, code=late.code)
+        if late.code in (401, QUOTA_EXCEEDED_CODE) or not hope:
+            break
+    log(f"❌ Không đặt được sau {waves} đợt thử muộn. Kết quả cuối: {result.message}")
+    return result
+
+
 async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
     """Bắn cho MỘT ngày chơi. Lỗi của ngày này được ghi lại, không làm dừng cả hàng đợi."""
     import time
@@ -626,8 +652,9 @@ async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
 
         async with client_mod.make_client(headers={"device-id": cfg.device_id}, transport_mode=cfg.transport) as http:
             auth = Auth(http, cfg.account.phone, cfg.account.get_password())
-            # Token phải còn hạn qua hết cửa sổ bắn (+60s dư), và được MÁY CHỦ chấp nhận.
-            need_until = fire_epoch + cfg.sniper.burst_window_ms / 1000 + 60
+            # Token phải còn hạn qua hết cửa sổ bắn + các đợt thử muộn (+60s dư), và được MÁY CHỦ chấp nhận.
+            need_until = (fire_epoch + cfg.sniper.burst_window_ms / 1000 + 60
+                          + max(0, cfg.sniper.late_waves) * (cfg.sniper.late_retry_after_s + 30))
             # Token sống 24h -> dùng/kiểm tra NGAY, không cần chờ sát giờ mới login.
             if not await _ensure_logged_in(auth, http, log, fire_epoch, need_until):
                 _store_result("failed", "Không đăng nhập được; xem nhật ký đăng nhập.", target)
@@ -694,6 +721,8 @@ async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
                     attempt_fn = make_resolve_book_attempt(
                         catalog, booking, target, log=log, book_budget=cfg.sniper.book_budget)
                     result = await run(time.time() + offset, offset, attempt_fn, cfg.sniper, log)
+            if not result.success and result.code not in (401, QUOTA_EXCEEDED_CODE):
+                result = await _late_waves(catalog, booking, target, cfg.sniper, log, result)
             _store_result("success" if result.success else "failed", result.message, target, result.transaction_id)
     except asyncio.CancelledError:
         raise

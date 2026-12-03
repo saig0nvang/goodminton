@@ -565,3 +565,109 @@ def make_resolve_book_attempt(
             )
 
     return attempt
+
+
+async def late_retry(catalog: "Catalog", booking: "Booking", target: "Target",
+                     log=None) -> tuple[AttemptResult, bool]:
+    """Một đợt thử muộn (~60s sau phát T+0, docs/decisions.md #010): xem lại TỪ ĐẦU rồi đi phễu
+    tuần tự booking-time -> places -> ticket-info 200 -> book. Không nối đuôi, không đón đầu, không
+    nhớ sân đã 930 ở phát T+0. Đúng chuỗi đã đặt được 18:00 Tonkin lúc T+75s ngày 3/12 (L1).
+
+    Mỗi khung: places mọi khu rồi ticket-info/book ngay trong khung đó, xong mới sang khung kế (H4:
+    gate có thể chỉ nhớ khung xem gần nhất). Tôn trọng 3 lệnh/60s mỗi endpoint trong đợt.
+
+    Trả (kết quả, còn_hy_vọng). còn_hy_vọng = places báo có sân trống mà đợt này không đặt được
+    (930/1321/ticket-info lỗi) — chỉ khi đó mới đáng thử thêm một đợt."""
+    def _log(msg: str) -> None:
+        if log:
+            log(msg)
+
+    calls = {"booking-time": 0, "places": 0, "ticket-info": 0, "book": 0}
+    limits = {"booking-time": ENDPOINT_LIMIT, "places": ENDPOINT_LIMIT,
+              "ticket-info": TICKET_INFO_LIMIT, "book": ENDPOINT_LIMIT}
+
+    def _can(endpoint: str) -> bool:
+        if calls[endpoint] >= limits[endpoint]:
+            _log(f"    ↳ đợt muộn: đã {limits[endpoint]} lệnh {endpoint} — dừng để né rate-limit")
+            return False
+        calls[endpoint] += 1
+        return True
+
+    def _api_stop(e: ApiError) -> AttemptResult | None:
+        if e.status == 401:
+            return AttemptResult(False, "token bị hủy/hết hạn (401) ở đợt thử muộn", retryable=False, code=401)
+        if e.code == QUOTA_EXCEEDED_CODE:
+            return AttemptResult(False, "hết hạn mức ngày này (1102) — RẤT CÓ THỂ ĐÃ ĐẶT ĐƯỢC, kiểm tra vé "
+                                        "trong app Vinhomes", retryable=False, code=e.code)
+        return None
+
+    area_lc = [a.lower() for a in (target.area_names or [])]
+    known_areas = bool(area_lc) and all(a in KNOWN_CLASSIFY_IDS for a in area_lc)
+    if target.court_codes and known_areas:
+        area_lc = [a for a in area_lc
+                   if any(court_rank(code, target.court_codes) is not None for _, code in KNOWN_PLACE_IDS[a])] \
+            or area_lc
+    hope = False
+    t0 = time.perf_counter()
+
+    def _ms() -> str:
+        return f"{(time.perf_counter() - t0) * 1000:.0f}ms"
+
+    try:
+        _can("booking-time")
+        frames = await catalog.wanted_frames(target.utility_id, target.date, target.want_hours or None)
+        _log(f"    ↳ đợt muộn · booking-time ({_ms()}): khung còn chỗ "
+             f"{[f.label for f in frames] or 'không có'}")
+        for fr in frames:
+            if known_areas:
+                ids = [KNOWN_CLASSIFY_IDS[a] for a in area_lc]
+            else:
+                ids = await catalog.classify_ids_for(target.utility_id, fr, target.area_names or None)
+            ids = [i for i in ids if _can("places")]
+            if not ids:
+                break
+            views = await asyncio.gather(*(catalog.frame_options(target.utility_id, target.date, fr, i,
+                                                                 target.court_codes or None) for i in ids),
+                                         return_exceptions=True)
+            opts: list[BookingOption] = []
+            for v in views:
+                if isinstance(v, ApiError):
+                    stop = _api_stop(v)
+                    if stop:
+                        return stop, False
+                    _log(f"    ↳ đợt muộn · places {fr.label} lỗi: {v.message} (code={v.code})")
+                elif isinstance(v, BaseException):
+                    _log(f"    ↳ đợt muộn · places {fr.label} lỗi: {v!r}")
+                else:
+                    opts += v
+            _log(f"    ↳ đợt muộn · places {fr.label} ({_ms()}): "
+                 f"{', '.join(o.label for o in opts) if opts else 'không còn sân trống'}")
+            for opt in opts:
+                hope = True
+                if not opt.place_utility_id or not _can("ticket-info"):
+                    continue
+                try:
+                    await catalog.ticket_info(opt.booking_date_ms, opt.place_utility_id, opt.time_constraint_id)
+                except ApiError as e:
+                    stop = _api_stop(e)
+                    if stop:
+                        return stop, False
+                    _log(f"    ↳ đợt muộn · ticket-info {opt.label} ({_ms()}): {e.message} (code={e.code})")
+                    continue
+                _log(f"    ↳ đợt muộn · ticket-info {opt.label} ({_ms()}): 200")
+                if not _can("book"):
+                    return AttemptResult(False, "đợt muộn: hết lượt book/60s", retryable=False), hope
+                last = await booking.book(opt)
+                _log(f"    ↳ đợt muộn · book {opt.label} ({_ms()}): {last.message}")
+                if last.success or last.code in (401, QUOTA_EXCEEDED_CODE):
+                    return last, False
+        return AttemptResult(False, "đợt muộn: không đặt được (xem nhật ký)", retryable=False), hope
+    except ApiError as e:
+        stop = _api_stop(e)
+        if stop:
+            return stop, False
+        _log(f"    ↳ đợt muộn lỗi: {e.message} (code={e.code})")
+        return AttemptResult(False, f"đợt muộn lỗi: {e.message} (code={e.code})", retryable=False), hope
+    except httpx.HTTPError as e:
+        _log(f"    ↳ đợt muộn mất kết nối: {e!r}")
+        return AttemptResult(False, f"đợt muộn mất kết nối: {e!r}", retryable=False), hope
