@@ -97,6 +97,10 @@ Bỏ khỏi bản đầu sau chạy khô thật: xem lại ở T+9 (gây 1321, A
 
 Ghi chú 4/12: phễu chạy đúng (không 1321, gate còn sau ~8s chờ). Lúc T+1,4 server chậm (ticket-info 3,7–4,2s) nhưng ở T+13 book về trong 0,3s. Log: `.analysis/vps-sniper_runs-2026-12-04.log`.
 
+- [owner] 2026-12-04 ~09:08 (trả lời câu hỏi của agent sau phát 4/12): hẹn tiếp cho ngày chơi = "6/12 (CN)" (phương án agent đề xuất: giữ T+13 thêm 1 ngày, khung 18:00, MIK rồi Tonkin, đặt được thì giữ vé)
+
+Đã hẹn 4/12 09:09 trên vps2: bắn 2026-12-05T08:30:00.05, ngày chơi 6/12, single_shot T+13 (không đổi code).
+
 ## #011 — [2026-12-03] [agent] Đợt probe giờ vắng 3/12: tìm đường đặt trúng ngay ở T+0
 
 - [owner] 2026-12-03: "tôi trao toàn quyền cho bạn để kiểm thử mọi khả năng, giả thuyết cho mục đích đặt sân nhanh hơn, tôi muốn đặt một lần được luôn chứ không muốn check lại sau nếu sân còn trống, lên kế hoạch và làm đi"
