@@ -67,7 +67,7 @@ Status quyết định: active | under review | replaced by #N
 4. `single_check_after_book`: còn ngân sách places thì xem lại khu của sân vừa book, log "930 GIẢ" (vẫn trống) hoặc "930 thật" (đã kín). Chỉ đo, không đổi kết quả.
 Ngân sách places (giả định 3/60s): T+0 Tonkin, T+9,5 Tonkin, sau book Tonkin = 3. Nếu phải sang MIK ở T+9,5 thì hết ngân sách cho bước 4 (log ghi rõ).
 `area_names` trên vps2 đổi thành Tonkin, MIK. Tắt: `single_refresh_at_s=0` → đúng #012.
-**Kiểm:** 117/117 test (server giả áp A23: lệnh xem xoá gate; 10 test mới, test cũ không sửa). Thử phá code (bỏ ticket-info sau xem lại) → 6 test mới hỏng. Chạy khô server thật 4/12 09:20: đường chính đặt được rồi hủy (A24); 16:00 Tonkin+S1 kín cả → không book, không tốn lệnh xem lại.
+**Kiểm:** 117/117 test (server giả áp A23: lệnh xem xoá gate; 10 test mới, test cũ không sửa). Thử phá code (bỏ ticket-info sau xem lại) → 6 test mới hỏng. Chạy khô server thật 4/12 09:20: đường chính đặt được rồi hủy (A24); 16:00 Tonkin+S1 kín cả → không book, không tốn lệnh xem lại; 20:00 Tonkin kín → xem MIK → ticket-info → xem lại MIK → ticket-info → book đặt được (đã hủy), bước xem sau book bỏ vì hết ngân sách (đúng thiết kế).
 **Dựa vào giả định:** như #012 + A23 (real-probe), A24 (real-probe vắng, chưa đo lúc 08:30), giới hạn places 3/60s (chạy khô 09:20 gửi 5 lệnh places trong ~30s vẫn 200 → giới hạn có thể khác; chưa đổi code). Mốc T+9,5 là lựa chọn [agent]: chừa ~3,5s cho xem + ticket-info (4/12 lúc T+1,4 ticket-info mất 3,7s; lúc T+13 book về 0,3s).
 **Kill criteria:** 1321 ở lệnh book → lỗi phễu (A24 sai lúc đông), tắt xem lại (`single_refresh_at_s=0`). ticket-info sau xem lại chưa về tới T+13+5 → dời xem lại sớm hơn. Kill criteria về mốc T+13 của #012 giữ nguyên, nay đo được nhờ bước 4.
 
