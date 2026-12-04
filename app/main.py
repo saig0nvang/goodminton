@@ -716,7 +716,9 @@ async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
                         catalog, booking, target, clock=lambda: server_now(offset) - t0_server, log=log,
                         book_at_s=cfg.sniper.single_book_at_s,
                         refresh_at_s=cfg.sniper.single_refresh_at_s or None,
-                        check_after_book=cfg.sniper.single_check_after_book)
+                        check_after_book=cfg.sniper.single_check_after_book,
+                        watch_until_s=cfg.sniper.single_watch_until_s,
+                        poll_before=cfg.sniper.single_poll_before)
                 # attempt tự resolve + đặt ngay tại T-0 (retry xuyên lỗi 1059 tới khi API mở).
                 return make_resolve_book_attempt(catalog, booking, target, log=log,
                                                  book_budget=cfg.sniper.book_budget)

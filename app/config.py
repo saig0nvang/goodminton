@@ -169,6 +169,11 @@ class SniperSettings:
     single_refresh_at_s: float = 9.5
     # Xem lại sân ngay sau lệnh book để biết 930 thật hay giả (chỉ ghi log, không đổi kết quả).
     single_check_after_book: bool = True
+    # #014 (chỉ đo, không thêm lệnh book): sau lệnh book xem mọi khu mỗi ~1s tới T+single_watch_until_s
+    # để biết từng sân chuyển KÍN lúc nào (0 = tắt). single_poll_before: xem thêm các khu khác TRƯỚC
+    # giờ xem lại — mặc định tắt tới khi chạy khô với server thật.
+    single_watch_until_s: float = 60.0
+    single_poll_before: bool = False
     late_retry_after_s: float = 61.0
     # True = lúc bắn GỌI booking-time + places LIVE để lấy đúng timeConstraintId/placeId +
     # trạng thái trống THẬT từ server rồi mới POST (giống app). False = đút mã cứng (0 API,

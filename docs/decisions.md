@@ -49,12 +49,38 @@ Status quyết định: active | under review | replaced by #N
 | A22 | Hai lệnh book song song vào 2 sân cùng khung đều thành công (hạn mức không chặn lệnh đồng thời) | [agent] | real-probe (vắng) 1/1 | 3/12 10:15: CL04 ∥ CL10 4/12 14:00 → cả hai OK, đã hủy cả hai. Owner muốn một phát → KHÔNG dùng |
 | A23 | Gate của book mất nếu có lệnh XEM (places) sau ticket-info; ticket-info gửi chồng lúc lệnh xem đang bay vẫn có hiệu lực nếu xem về trước | [agent] | real-probe (vắng) | 3/12 10:29: places → ticket-info → places lại → book = 1321 (V1, sân kín); ticket-info ∥ places → book = đặt được (V2), đối chứng V3 đặt được (đã hủy cả hai). Giải thích A16b cũ. Chạy khô một phát bản đầu (xem lại ở T+3 sau ticket-info) → 1321 |
 | A24 | Sau một lệnh xem lại (làm mất gate, A23), ticket-info lại đúng sân thì book qua được; trạng thái trống/kín trong places cập nhật ngay khi có vé | [agent] | real-probe (vắng) | 4/12 09:20: 5/12 14:00 Tonkin: places → ticket-info → places lại (T+3) → ticket-info → book T+6 = đặt được (đã hủy); places ngay sau book (T+6,5) = KÍN. Lúc 08:30 chưa đo |
+| A25 | Lúc một sân chuyển KÍN trong `places` = lúc lệnh book của người khác được server nhận (đo được "server nhận book từ giây nào" mà không tốn lệnh book) | [agent] | unverified lúc 08:30 | Lúc vắng 4/12 09:20: places 0,3s sau lệnh book của chính mình đã KÍN (A24). A15: sân HỦY thì không trống lại ngay → chiều kín→trống không dùng được |
 
 ## Missed
 <!-- Owner ghi khi agent kẹt hoặc bám hướng sai mà kit KHÔNG kích hoạt.
      Một dòng: ngày — chuyện gì — lẽ ra là signal nào. -->
 
 ---
+
+## #014 — [2026-12-04] [agent] Kế hoạch tìm mốc sớm nhất cho MỘT lệnh book: đo lúc sân bị lấy
+
+- [owner] 2026-12-04 ~17:50: "tôi vẫn chỉ muốn đặt 1 lần, nhanh nhất có thể thôi, lên kế hoạch test, kiểm tra các thứ đi"
+
+**Status:** active
+**Vì sao:** tốc độ phễu không phải giới hạn (30–31/10 lệnh book đã tới server ở T+3…T+7, đều 930). Cái chưa biết là server NHẬN book từ giây nào. Mỗi ngày chỉ có một lệnh book nên phải đo bằng thứ khác: lúc các sân 18:00 chuyển KÍN (A25) chính là lúc lệnh book của người khác thành công.
+**Đã kiểm 4/12 (vắng):** places không bị chặn 3/60s (A4 sửa); ticket-info không cho biết còn chỗ (9999); xem lại → ticket-info → book qua được (A24).
+**Approach — mỗi ngày đúng 1 lệnh book, mọi thứ khác chỉ là lệnh xem:**
+1. **5/12 08:30 (ngày chơi 6/12, owner chơi, đặt được thì giữ):** phát bắn giữ nguyên #013 (Tonkin trước, xem lại T+9,5, book T+13). Thêm `single_watch_until_s=60`: sau lệnh book xem cả 5 khu ~1 lệnh/giây tới T+60 (Tonkin và MIK mỗi ~3s, khu khác mỗi ~9s). Đọc: (a) 930 thật/giả; (b) từng sân trong 8 sân kín lúc nào sau T+13; (c) xem dày lúc đông có bị chặn (1321) không. Không rủi ro cho phát bắn vì chạy sau lệnh book; lỗi xem → dừng theo dõi.
+2. **5/12 ~08:40 (vắng):** chạy khô với server thật bản có `single_poll_before` (xem các khu khác từ sau T+0 tới 3,5s trước lúc xem lại), đặt được thì hủy. Qua được và (c) không bị chặn → bật cho phát kế.
+3. **Phát kế (nếu owner hẹn tiếp):** bật `single_poll_before` → biết trong ~6s đầu đã có sân nào bị lấy chưa.
+4. **Luật dời mốc `single_book_at_s` (mỗi ngày một bước, theo dữ liệu hôm trước):**
+   - 930 thật + có sân chuyển KÍN trước mốc book → server nhận book sớm hơn mình bắn → dời mốc về lần "còn trống" cuối cùng trước khi sân sớm nhất kín (không dưới ~T+3, sàn của phễu).
+   - 930 giả (sân còn trống sau lệnh book) → server chưa nhận ở mốc đó → lùi 2s.
+   - Đặt được → giữ mốc.
+5. **Phép kiểm dứt điểm (cần một ngày owner không chơi):** lúc 08:30 book sân không ai tranh ở T+1/4/7/10/13, xem lại sau mỗi 930, đặt được thì hủy.
+**Dựa vào giả định:** #012/#013 + A25 (unverified lúc 08:30), A4 mới (vắng), A23/A24. Chưa dùng: A18 (mồi hôm trước) — chỉ đáng thử nếu bước 3 cho thấy sân bị lấy trong 1–2s đầu.
+**Kill criteria:** lệnh book bị 1321 → tắt theo dõi trước book và xem lại. Theo dõi bị chặn lúc đông → giảm nhịp/tắt, quay về 3 mẫu của #013. Sau 5 phát mà mốc sân bị lấy luôn sớm hơn sàn phễu (~T+3) → một lệnh book không thắng được bằng tốc độ, báo owner kèm phương án.
+**Kiểm:** 122/122 test (5 test mới: theo dõi không bao giờ thêm lệnh book, lỗi xem dừng theo dõi, xem trước book vẫn kết thúc bằng ticket-info). Server thật: chưa chạy (khung 08:30–17:30 đã đóng lúc viết code) → `single_poll_before` mặc định TẮT.
+
+### Kết quả (mỗi ngày một dòng)
+
+| Ngày bắn | Mốc book | Kết quả | 930 thật/giả | Mốc từng sân kín | Theo dõi có bị chặn? | Mốc ngày sau |
+|---|---|---|---|---|---|---|
 
 ## #013 — [2026-12-04] [agent] Phát một lệnh có xem lại ở T+9,5 và xem sau book; Tonkin trước
 

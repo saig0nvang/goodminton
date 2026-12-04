@@ -415,6 +415,100 @@ class RunOneWiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen["book_at_s"], 13.0)
         self.assertEqual(seen["refresh_at_s"], 9.5)
         self.assertTrue(seen["check_after_book"])
+        self.assertEqual(seen["watch_until_s"], 60.0)
+        self.assertFalse(seen["poll_before"])
+
+
+ALL_COURTS = {**COURTS, 129: (825, 648, "VHSMC_CL10"), 130: (827, 650, "VHSMC_CL08"), 306: (1453, 1503, "VHSMC_CL04")}
+
+
+class WatchServer(RefreshServer):
+    """Đủ 5 khu; `taken_at` = {classifyId: giây} — từ mốc đó khu báo KÍN (người khác đặt)."""
+
+    def __init__(self, taken_at=None, **kw):
+        super().__init__(**kw)
+        self.taken_at = dict(taken_at or {})
+
+    async def places(self, utility_id, classify_id, tc, from_time):
+        self.n_views += 1
+        if self.n_views in self.view_error:
+            self._rec(f"places {classify_id} LỖI")
+            status, code = self.view_error[self.n_views]
+            raise ApiError(status, code, "lỗi xem")
+        self._rec(f"places {classify_id}")
+        self.gate.clear()
+        self.viewed = True
+        pid, puid, code = ALL_COURTS[classify_id]
+        full = classify_id in self.full or self.clock() >= self.taken_at.get(classify_id, 1e9)
+        return [Place(pid, puid, code, code, full)]
+
+
+def shoot_watch(server, poll_before=False, watch_until=0.6):
+    logs = []
+
+    async def go():
+        fn = make_single_shot_attempt(server, server, target(("Tonkin", "MIK")), clock=server.clock, log=logs.append,
+                                      book_at_s=BOOK_AT, refresh_at_s=REFRESH_AT, check_after_book=True,
+                                      watch_until_s=watch_until, poll_before=poll_before, poll_interval_s=0.02)
+        return await fn(1)
+    with patch.object(booking_mod, "SINGLE_TI_RETRY_S", 0.02), patch.object(booking_mod, "SINGLE_TI_GRACE_S", 0.2), \
+            patch.object(booking_mod, "POLL_STOP_BEFORE_REFRESH_S", 0.06):
+        return asyncio.run(go()), logs
+
+
+class WatchTests(unittest.TestCase):
+    """#014: theo dõi sân chỉ bằng lệnh xem — không bao giờ thêm lệnh book."""
+
+    def test_watch_after_book_covers_all_areas_and_never_books_again(self):
+        s = WatchServer(book_code=930, taken_at={262: 0.45})
+        res, logs = shoot_watch(s)
+        self.assertEqual(res.code, 930)
+        self.assertEqual(len(s.books()), 1)
+        t_book = s.books()[0][0]
+        after = [w for t, w in s.calls if t > t_book]
+        self.assertTrue(all(w.startswith("places") for w in after))
+        self.assertEqual({w for w in after}, {f"places {c}" for c in ALL_COURTS})
+        self.assertLessEqual(max(t for t, _ in s.calls), 0.6 + 0.1)
+        text = "\n".join(logs)
+        self.assertIn("930 GIẢ", text)                       # Tonkin vẫn trống ngay sau lệnh book
+        self.assertRegex(text, r"CL05: trống lúc T\+0\.\d+s → KÍN lúc T\+0\.\d+s")
+        self.assertIn("CL06: còn trống tới lần xem cuối", text)
+
+    def test_watch_reports_real_930_when_court_taken_before_book(self):
+        s = WatchServer(book_code=930, taken_at={131: 0.25})   # Tonkin bị lấy giữa lúc xem lại và lệnh book
+        res, logs = shoot_watch(s)
+        self.assertEqual([w for _, w in s.books()], ["book CL06"])
+        self.assertIn("930 thật", "\n".join(logs))
+
+    def test_watch_error_stops_watching_keeps_result(self):
+        s = WatchServer(view_error={5: (400, 1321)})          # lệnh xem thứ 5 (đang theo dõi) bị chặn
+        res, logs = shoot_watch(s)
+        self.assertTrue(res.success)
+        self.assertEqual(len(s.books()), 1)
+        self.assertIn("dừng theo dõi", "\n".join(logs))
+        self.assertEqual(s.n_views, 5)
+
+    def test_poll_before_views_other_areas_then_still_books_through_gate(self):
+        s = WatchServer()
+        res, logs = shoot_watch(s, poll_before=True, watch_until=0)
+        self.assertTrue(res.success)                          # server giả: lệnh xem xoá gate (A23)
+        self.assertEqual([w for _, w in s.books()], ["book CL06"])
+        t_book = s.books()[0][0]
+        before = [(t, w) for t, w in s.calls if t < t_book]
+        polled = [(t, w) for t, w in before if w.startswith("places") and w != "places 131"]
+        self.assertTrue(polled)
+        self.assertLess(max(t for t, _ in polled), REFRESH_AT)   # ngừng trước lúc xem lại
+        names = [w for _, w in before]
+        last_view = max(i for i, w in enumerate(names) if w.startswith("places"))
+        self.assertEqual(names[last_view], "places 131")
+        self.assertIn("ticket-info 652", names[last_view:])
+
+    def test_poll_before_sees_fallback_area_taken_and_does_not_book_it(self):
+        s = WatchServer(full={262}, taken_at={131: 0.12})     # MIK kín sẵn; Tonkin bị lấy trước lúc xem lại
+        res, _ = shoot_watch(s, poll_before=True, watch_until=0)
+        self.assertFalse(res.success)
+        self.assertIn("KÍN", res.message)
+        self.assertEqual(s.books(), [])
 
 
 if __name__ == "__main__":

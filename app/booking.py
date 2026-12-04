@@ -676,11 +676,14 @@ async def late_retry(catalog: "Catalog", booking: "Booking", target: "Target",
 # Một phát book duy nhất (docs/decisions.md #012, owner: "Chỉ một phát duy nhất").
 SINGLE_TI_RETRY_S = 1.0     # ticket-info bị 1321 -> gửi lại sau chừng này giây (trong ngân sách 5/60s)
 SINGLE_TI_GRACE_S = 5.0     # tới giờ book mà ticket-info sân trống còn đang bay -> chờ thêm tối đa
+POLL_TIMEOUT_S = 3.0                # một lệnh xem theo dõi chờ tối đa
+POLL_STOP_BEFORE_REFRESH_S = 3.5    # ngừng theo dõi trước lúc xem lại chừng này giây
 
 
 def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Target", clock, log=None,
                              book_at_s: float = 13.0, refresh_at_s: float | None = None,
-                             check_after_book: bool = False):
+                             check_after_book: bool = False, watch_until_s: float = 0.0,
+                             poll_before: bool = False, poll_interval_s: float = 1.0):
     """Attempt cho `sniper.run`: đi phễu từ T+0 nhưng chỉ gửi ĐÚNG 1 lệnh book, ở T+`book_at_s`.
 
     Vì sao: lúc 08:30 mọi lệnh book của tool trong ~12s đầu đều 930, trong đó nhiều lần là 930 giả
@@ -704,7 +707,11 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
       3. T+`book_at_s`: book sân ưu tiên cao nhất vừa trống vừa đã qua ticket-info sau lệnh xem cuối.
          Không có -> không book. Sau lệnh book: dừng hẳn, kể cả 930/1321 (không thử lại).
       4. `check_after_book` (#013 (a)): còn ngân sách places thì xem lại khu của sân vừa book và ghi
-         log sân trống/kín — 930 mà sân vẫn trống = 930 giả. Chỉ để đo, không đổi kết quả."""
+         log sân trống/kín — 930 mà sân vẫn trống = 930 giả. Chỉ để đo, không đổi kết quả.
+      5. Theo dõi (#014, chỉ đo — không thêm lệnh book): `poll_before` xem các khu KHÁC khu ưu tiên
+         mỗi `poll_interval_s` giây từ sau bước 1 tới trước lúc xem lại 3,5s; `watch_until_s` > 0 thì
+         sau lệnh book xem mọi khu tới T+`watch_until_s`. Cuối cùng log mốc từng sân chuyển KÍN =
+         lúc server thật sự nhận lệnh book của người khác. Lỗi xem -> dừng theo dõi."""
     def _log(msg: str) -> None:
         if log:
             log(msg)
@@ -759,10 +766,60 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                                   frame.from_time)
         state["viewed"].add(area)
         state["gate"].clear()                        # A23: lệnh xem làm mất gate của book
+        _note(ps, float(t[2:-1]))
         for p in ps:
             state["free"][p.code] = not p.is_full
         seen = ", ".join(p.code + "=" + ("KÍN" if p.is_full else "trống") for p in ps)
         _log(f"    ↳ [{t}→{_t()}] places{why} {frame.label} {area}: {seen or 'không có sân'}")
+
+    timeline: dict[str, list[tuple[float, float, bool]]] = {}   # mã sân -> [(gửi, về, kín)]
+
+    def _note(ps, sent: float) -> None:
+        for p in ps:
+            timeline.setdefault(p.code, []).append((sent, clock(), p.is_full))
+
+    async def _peek(area: str) -> None:
+        """Một lệnh xem chỉ để theo dõi (ngoài ngân sách của phát bắn)."""
+        sent = clock()
+        ps = await asyncio.wait_for(
+            catalog.places(target.utility_id, KNOWN_CLASSIFY_IDS[area], frame.time_constraint_id, frame.from_time),
+            timeout=POLL_TIMEOUT_S)
+        _note(ps, sent)
+        state["gate"].clear()                        # A23: coi mọi lệnh xem đều làm mất gate
+        if area in area_order:
+            state["viewed"].add(area)
+            for p in ps:
+                state["free"][p.code] = not p.is_full
+        seen = ", ".join(p.code[-4:] + "=" + ("KÍN" if p.is_full else "trống") for p in ps)
+        _log(f"    ↳ [T+{sent:.2f}s→{_t()}] 👁 {area}: {seen or 'không có sân'}")
+
+    async def _poll(cycle: list[str], until_s: float) -> None:
+        i = 0
+        while cycle and clock() < until_s:
+            tick = clock()
+            try:
+                await _peek(cycle[i % len(cycle)])
+            except Exception as e:                    # noqa: BLE001 — chỉ đo; lỗi là dừng theo dõi
+                _log(f"    ↳ [{_t()}] 👁 dừng theo dõi: {e!r}")
+                return
+            i += 1
+            await asyncio.sleep(max(0.0, poll_interval_s - (clock() - tick)))
+
+    def _timeline_summary() -> None:
+        if not timeline:
+            return
+        _log(f"    🔎 Mốc sân {frame.label} chuyển KÍN (gửi lệnh xem lúc T+…):")
+        for code in sorted(timeline):
+            obs = sorted(timeline[code])
+            first_full = next((o for o in obs if o[2]), None)
+            last_free = max((o for o in obs if not o[2] and (first_full is None or o[0] < first_full[0])),
+                            default=None)
+            if first_full is None:
+                _log(f"       {code[-4:]}: còn trống tới lần xem cuối T+{obs[-1][0]:.1f}s ({len(obs)} lần xem)")
+            elif last_free is None:
+                _log(f"       {code[-4:]}: đã KÍN từ lần xem đầu T+{first_full[0]:.1f}s")
+            else:
+                _log(f"       {code[-4:]}: trống lúc T+{last_free[0]:.1f}s → KÍN lúc T+{first_full[0]:.1f}s")
 
     async def _bt() -> None:
         t = _t()
@@ -880,11 +937,26 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                        else "930 thật: sân đã kín ngay sau lệnh book")
             _log(f"    ↳ 🔎 {verdict}")
 
+    async def _watch(code: str, res: AttemptResult) -> None:
+        """Sau lệnh book: xem mọi khu tới T+watch_until_s (khu vừa book và khu đã chọn dày hơn)."""
+        booked_area = next((a for a, _, c in courts if c == code), area_order[0])
+        mine = [booked_area] + [a for a in area_order if a != booked_area]
+        rest = [a for a in KNOWN_CLASSIFY_IDS if a not in mine]
+        cycle = [a for r in rest for a in mine + [r]] or mine
+        n0 = len(timeline.get(code, []))
+        await _poll(cycle[:1], clock() + 0.01)       # lần xem đầu: đúng khu vừa book
+        obs = timeline.get(code, [])[n0:]
+        if obs and not res.success and res.code == SOLD_OUT_CODE:
+            _log("    ↳ 🔎 " + ("930 thật: sân đã kín ngay sau lệnh book" if obs[0][2]
+                               else "930 GIẢ: sân vẫn trống ngay sau lệnh book"))
+        if obs:
+            await _poll(cycle[1:] + cycle[:1], watch_until_s)
+
     async def attempt(_i: int) -> AttemptResult:
         if state["booked"] is not None:
             return state["booked"]
         gates: dict = {}
-        early = None
+        early = poller = None
         try:
             stop = await _first_views()
             if stop:
@@ -898,7 +970,14 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                 first = _first_free()
                 if first:
                     early = asyncio.ensure_future(_ticket(*first, " đón đầu"))
+                if poll_before:
+                    # Xem các khu khác; dừng sớm 3,5s để không lệnh xem nào về sau ticket-info cuối (A23).
+                    others = [a for a in KNOWN_CLASSIFY_IDS if a != area_order[0]]
+                    poller = asyncio.ensure_future(_poll(others, refresh_at_s - POLL_STOP_BEFORE_REFRESH_S))
                 await asyncio.sleep(max(0.0, refresh_at_s - clock()))
+                if poller is not None and not poller.done():
+                    await asyncio.wait([poller], timeout=1.0)
+                    poller.cancel()
                 if early is not None and not early.done():
                     await asyncio.wait([early], timeout=2.0)
                     early.cancel()
@@ -934,6 +1013,7 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                 free = [c for _, _, c in courts if state["free"].get(c)]
                 why = "không sân nào qua được ticket-info" if free else "mọi sân đã chọn đều KÍN"
                 state["booked"] = AttemptResult(False, f"không book: {why}", retryable=False)
+                _timeline_summary()
                 return state["booked"]
             pid, code = choice
             _can("book")
@@ -943,8 +1023,11 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
             code_ = res.code if res.code != 401 else None       # 401 ở lệnh book: không bắn lại
             state["booked"] = AttemptResult(res.success, res.message, retryable=False, code=code_,
                                             transaction_id=res.transaction_id)
-            if check_after_book:
+            if watch_until_s > clock():
+                await _watch(code, res)
+            elif check_after_book:
                 await _check_after(code, res)
+            _timeline_summary()
             return state["booked"]
         except ApiError as e:
             stop = _stop(e)
@@ -956,7 +1039,8 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
         finally:
             for g in gates.values():
                 g.cancel()
-            if early is not None:
-                early.cancel()
+            for task in (early, poller):
+                if task is not None:
+                    task.cancel()
 
     return attempt
