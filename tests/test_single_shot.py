@@ -233,5 +233,189 @@ class RunOneSingleShotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(late, [])
 
 
+REFRESH_AT = 0.15
+
+
+class RefreshServer(Server):
+    """Thêm lỗi cho lệnh xem thứ n: `view_error` = {n: (status, code)} — lỗi trước khi server ghi nhận."""
+
+    def __init__(self, view_error=None, **kw):
+        super().__init__(**kw)
+        self.view_error, self.n_views = dict(view_error or {}), 0
+
+    async def places(self, utility_id, classify_id, tc, from_time):
+        self.n_views += 1
+        if self.n_views in self.view_error:
+            self._rec(f"places {classify_id} LỖI")
+            status, code = self.view_error[self.n_views]
+            raise ApiError(status, code, "lỗi xem")
+        return await super().places(utility_id, classify_id, tc, from_time)
+
+
+def shoot_refresh(server, areas=("Tonkin", "MIK"), attempts=1):
+    logs = []
+
+    async def go():
+        fn = make_single_shot_attempt(server, server, target(areas), clock=server.clock, log=logs.append,
+                                      book_at_s=BOOK_AT, refresh_at_s=REFRESH_AT, check_after_book=True)
+        res = None
+        for i in range(1, attempts + 1):
+            res = await fn(i)
+            if res.success or not res.retryable:
+                break
+        return res
+    with patch.object(booking_mod, "SINGLE_TI_RETRY_S", 0.02), patch.object(booking_mod, "SINGLE_TI_GRACE_S", 0.2):
+        return asyncio.run(go()), logs
+
+
+class RefreshTests(unittest.TestCase):
+    """#013: xem lại khu ưu tiên ở T+refresh, kín thì sang khu kế; xem lại sau lệnh book."""
+
+    def names(self, s):
+        return [w for _, w in s.calls]
+
+    def assert_ticket_after_last_view(self, s, puid):
+        n = self.names(s)
+        book = next(i for i, w in enumerate(n) if w.startswith("book "))
+        last_view = max(i for i, w in enumerate(n[:book]) if w.startswith("places"))
+        self.assertIn(f"ticket-info {puid}", n[last_view:book])
+
+    def test_priority_free_refreshed_rechecked_booked_then_viewed(self):
+        s = RefreshServer()
+        res, logs = shoot_refresh(s)
+        self.assertTrue(res.success)
+        self.assertEqual([w for _, w in s.books()], ["book CL06"])
+        self.assertGreaterEqual(s.books()[0][0], BOOK_AT)
+        n = self.names(s)
+        self.assertEqual(n.count("places 131"), 3)          # T+0, xem lại, sau book
+        self.assertNotIn("places 262", n)                   # Tonkin trống -> không tốn lệnh xem MIK
+        refresh = [t for t, w in s.calls if w == "places 131"][1]
+        self.assertGreaterEqual(refresh, REFRESH_AT)
+        self.assert_ticket_after_last_view(s, 652)
+        self.assertEqual(n[-1], "places 131")                # xem sau lệnh book
+
+    def test_priority_taken_before_refresh_books_next_area(self):
+        s = RefreshServer(full_after={131: 1})              # Tonkin trống lúc T+0, kín lúc xem lại
+        res, logs = shoot_refresh(s)
+        self.assertTrue(res.success)
+        self.assertEqual([w for _, w in s.books()], ["book CL05"])
+        self.assertEqual(sum(w.startswith("places") for w in self.names(s)), 3)
+        self.assert_ticket_after_last_view(s, 1345)
+        self.assertTrue(any("hết ngân sách xem" in m for m in logs))
+
+    def test_priority_full_at_t0_uses_next_area_without_rechecking_full_one(self):
+        s = RefreshServer(full={131})
+        res, _ = shoot_refresh(s)
+        self.assertEqual([w for _, w in s.books()], ["book CL05"])
+        n = self.names(s)
+        self.assertEqual(n.count("places 131"), 1)
+        self.assertLessEqual(sum(w.startswith("places") for w in n), 3)
+        self.assert_ticket_after_last_view(s, 1345)
+
+    def test_all_full_no_book(self):
+        s = RefreshServer(full={131, 262})
+        res, _ = shoot_refresh(s)
+        self.assertFalse(res.success)
+        self.assertIn("KÍN", res.message)
+        self.assertEqual(s.books(), [])
+
+    def test_930_then_court_still_free_is_logged_as_spurious(self):
+        s = RefreshServer(book_code=930)
+        res, logs = shoot_refresh(s, attempts=3)
+        self.assertEqual(res.code, 930)
+        self.assertFalse(res.retryable)
+        self.assertEqual(len(s.books()), 1)
+        self.assertTrue(any("930 GIẢ" in m for m in logs))
+
+    def test_930_then_court_full_is_logged_as_real(self):
+        s = RefreshServer(book_code=930, full_after={131: 2})   # lần xem thứ 3 (sau book) thấy kín
+        res, logs = shoot_refresh(s)
+        self.assertEqual(res.code, 930)
+        self.assertTrue(any("930 thật" in m for m in logs))
+
+    def test_refresh_view_error_keeps_early_gate(self):
+        s = RefreshServer(view_error={2: (500, 0)})
+        res, logs = shoot_refresh(s)
+        self.assertTrue(res.success)
+        self.assertEqual([w for _, w in s.books()], ["book CL06"])
+        self.assertEqual(sum(w.startswith("ticket-info") for w in self.names(s)), 1)
+
+    def test_401_at_refresh_stops_before_book(self):
+        s = RefreshServer(view_error={2: (401, 0)})
+        res, _ = shoot_refresh(s)
+        self.assertEqual(res.code, 401)
+        self.assertEqual(s.books(), [])
+
+    def test_ticket_info_1321_after_refresh_retried(self):
+        s = RefreshServer(ti_fail={652: 0})
+        s.ti_fail = {}
+
+        orig = s.ticket_info
+        state = {"n": 0}
+
+        async def flaky(bdate, puid, tc):
+            state["n"] += 1
+            if state["n"] == 2:                              # lần đầu sau lệnh xem lại bị 1321
+                s._rec(f"ticket-info {puid}")
+                raise ApiError(400, 1321, "thao tác bất thường")
+            return await orig(bdate, puid, tc)
+        s.ticket_info = flaky
+        res, _ = shoot_refresh(s)
+        self.assertTrue(res.success)
+        self.assertEqual(len(s.books()), 1)
+        self.assert_ticket_after_last_view(s, 652)
+
+
+class RunOneWiringTests(unittest.IsolatedAsyncioTestCase):
+    async def test_defaults_turn_on_refresh_and_check_after_book(self):
+        seen = {}
+
+        def fake_factory(*a, **k):
+            seen.update(k)
+
+            async def attempt(i):
+                return AttemptResult(False, "x", retryable=False)
+            return attempt
+
+        class FakeHttp:
+            async def get(self, *a, **k):
+                return SimpleNamespace(status_code=200)
+
+        class FakeClient:
+            async def __aenter__(self):
+                return FakeHttp()
+
+            async def __aexit__(self, *a):
+                return False
+
+        async def fake_run(*a, **k):
+            return AttemptResult(False, "x", retryable=False)
+
+        async def ok(*a, **k):
+            return True
+
+        async def offset(*a, **k):
+            return 0.0, 0.01
+
+        from datetime import datetime, timedelta, timezone
+        fire = datetime.now(timezone(timedelta(hours=7))) + timedelta(seconds=1)
+        cfg = SimpleNamespace(sniper=SniperSettings(fire_at_iso=fire.isoformat()), booking_tokens="none",
+                              device_id="x", transport="dart",
+                              account=SimpleNamespace(phone="0900000000", get_password=lambda: "pw"))
+        with patch.object(main.client_mod, "make_client", lambda **k: FakeClient()), \
+                patch.object(main, "Auth", lambda *a: SimpleNamespace(token=None)), \
+                patch.object(main, "_ensure_logged_in", ok), \
+                patch.object(main, "measure_offset_precise", offset), \
+                patch.object(main, "Catalog", lambda http, auth: None), \
+                patch.object(main, "Booking", lambda http, auth, tp: None), \
+                patch.object(main, "make_single_shot_attempt", fake_factory), \
+                patch.object(main, "run", fake_run), \
+                patch.object(main, "_store_result", lambda *a, **k: None):
+            await main._run_one(cfg, target(("Tonkin", "MIK")))
+        self.assertEqual(seen["book_at_s"], 13.0)
+        self.assertEqual(seen["refresh_at_s"], 9.5)
+        self.assertTrue(seen["check_after_book"])
+
+
 if __name__ == "__main__":
     unittest.main()

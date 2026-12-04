@@ -714,14 +714,20 @@ async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
                     # Owner: "Chỉ một phát duy nhất" — đúng 1 lệnh book ở T+single_book_at_s (#012).
                     return make_single_shot_attempt(
                         catalog, booking, target, clock=lambda: server_now(offset) - t0_server, log=log,
-                        book_at_s=cfg.sniper.single_book_at_s)
+                        book_at_s=cfg.sniper.single_book_at_s,
+                        refresh_at_s=cfg.sniper.single_refresh_at_s or None,
+                        check_after_book=cfg.sniper.single_check_after_book)
                 # attempt tự resolve + đặt ngay tại T-0 (retry xuyên lỗi 1059 tới khi API mở).
                 return make_resolve_book_attempt(catalog, booking, target, log=log,
                                                  book_budget=cfg.sniper.book_budget)
 
             if cfg.sniper.single_shot:
-                log(f"🎯 Chế độ MỘT PHÁT: xem sân + ticket-info từ T+0, book đúng 1 lần lúc "
-                    f"T+{cfg.sniper.single_book_at_s:.1f}s, không thử lại.")
+                rf = cfg.sniper.single_refresh_at_s
+                log(f"🎯 Chế độ MỘT PHÁT: xem sân + ticket-info từ T+0"
+                    + (f", xem lại lúc T+{rf:.1f}s" if 0 < rf < cfg.sniper.single_book_at_s else "")
+                    + f", book đúng 1 lần lúc T+{cfg.sniper.single_book_at_s:.1f}s, không thử lại"
+                    + (", xem lại sân sau lệnh book." if cfg.sniper.single_check_after_book else "."))
+                log(f"   Thứ tự khu: {', '.join(target.area_names or []) or 'bất kỳ'}")
             result = await run(fire_epoch, offset, _make_attempt(), cfg.sniper, log, prewarm=prewarm)
             if result.code == 401:
                 # Token bị đá TRƯỚC lệnh book (đăng nhập app/máy khác) -> đăng nhập lại, bắn lại 1 lần.

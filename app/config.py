@@ -164,6 +164,11 @@ class SniperSettings:
     # mọi lệnh book trong ~12s đầu đều 930, nhiều lần là 930 giả. False = đường cũ (burst + đợt muộn).
     single_shot: bool = True
     single_book_at_s: float = 13.0
+    # #013 (owner 4/12 chọn (a)+(b)): xem lại khu ưu tiên ở T+single_refresh_at_s, kín thì sang khu kế,
+    # rồi ticket-info lại sân sẽ book (A23). 0 hoặc ≥ single_book_at_s = tắt (về đúng #012).
+    single_refresh_at_s: float = 9.5
+    # Xem lại sân ngay sau lệnh book để biết 930 thật hay giả (chỉ ghi log, không đổi kết quả).
+    single_check_after_book: bool = True
     late_retry_after_s: float = 61.0
     # True = lúc bắn GỌI booking-time + places LIVE để lấy đúng timeConstraintId/placeId +
     # trạng thái trống THẬT từ server rồi mới POST (giống app). False = đút mã cứng (0 API,

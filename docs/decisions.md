@@ -48,12 +48,33 @@ Status quyết định: active | under review | replaced by #N
 | A21 | Book bị 930 KHÔNG tính vào giới hạn 3 lệnh/60s và lặp lại không sinh 1321 | [agent] | real-probe (vắng) | 3/12 10:20: 5 lệnh book sân kín trong 18,5s đều 930 |
 | A22 | Hai lệnh book song song vào 2 sân cùng khung đều thành công (hạn mức không chặn lệnh đồng thời) | [agent] | real-probe (vắng) 1/1 | 3/12 10:15: CL04 ∥ CL10 4/12 14:00 → cả hai OK, đã hủy cả hai. Owner muốn một phát → KHÔNG dùng |
 | A23 | Gate của book mất nếu có lệnh XEM (places) sau ticket-info; ticket-info gửi chồng lúc lệnh xem đang bay vẫn có hiệu lực nếu xem về trước | [agent] | real-probe (vắng) | 3/12 10:29: places → ticket-info → places lại → book = 1321 (V1, sân kín); ticket-info ∥ places → book = đặt được (V2), đối chứng V3 đặt được (đã hủy cả hai). Giải thích A16b cũ. Chạy khô một phát bản đầu (xem lại ở T+3 sau ticket-info) → 1321 |
+| A24 | Sau một lệnh xem lại (làm mất gate, A23), ticket-info lại đúng sân thì book qua được; trạng thái trống/kín trong places cập nhật ngay khi có vé | [agent] | real-probe (vắng) | 4/12 09:20: 5/12 14:00 Tonkin: places → ticket-info → places lại (T+3) → ticket-info → book T+6 = đặt được (đã hủy); places ngay sau book (T+6,5) = KÍN. Lúc 08:30 chưa đo |
 
 ## Missed
 <!-- Owner ghi khi agent kẹt hoặc bám hướng sai mà kit KHÔNG kích hoạt.
      Một dòng: ngày — chuyện gì — lẽ ra là signal nào. -->
 
 ---
+
+## #013 — [2026-12-04] [agent] Phát một lệnh có xem lại ở T+9,5 và xem sau book; Tonkin trước
+
+**Status:** active (làm 4/12 sáng, deploy trước phát 5/12 08:30 cho ngày chơi 6/12)
+**Vì sao:** owner 4/12 chọn "Tonkin trước, MIK sau" và "Làm cả (a) và (b)" (dòng [owner] ở #012). Phát 4/12 (#012) nhận 930 ở T+13 mà không biết thật hay giả vì không có lần xem ngay sau book (kill criteria #012 cần nó nhưng code thiếu — lỗi của agent).
+**Approach:** giữ #012 (một lệnh book ở T+13, không thử lại), thay phần xem:
+1. T+0: booking-time ∥ places khu ưu tiên #1 (khu kín hết → xem khu kế), 1 ticket-info đón đầu sân trống đầu tiên (chỉ dùng nếu lệnh xem lại lỗi).
+2. T+9,5 (`single_refresh_at_s`): xem lại khu của sân ưu tiên còn trống; kín → xem khu kế (bỏ khu đã thấy kín); rồi ticket-info sân trống đầu tiên (A23/A24: ticket-info là lệnh cuối trước book; lỗi → gửi lại sau 1s).
+3. T+13: book đúng 1 lần như #012.
+4. `single_check_after_book`: còn ngân sách places thì xem lại khu của sân vừa book, log "930 GIẢ" (vẫn trống) hoặc "930 thật" (đã kín). Chỉ đo, không đổi kết quả.
+Ngân sách places (giả định 3/60s): T+0 Tonkin, T+9,5 Tonkin, sau book Tonkin = 3. Nếu phải sang MIK ở T+9,5 thì hết ngân sách cho bước 4 (log ghi rõ).
+`area_names` trên vps2 đổi thành Tonkin, MIK. Tắt: `single_refresh_at_s=0` → đúng #012.
+**Kiểm:** 117/117 test (server giả áp A23: lệnh xem xoá gate; 10 test mới, test cũ không sửa). Thử phá code (bỏ ticket-info sau xem lại) → 6 test mới hỏng. Chạy khô server thật 4/12 09:20: đường chính đặt được rồi hủy (A24); 16:00 Tonkin+S1 kín cả → không book, không tốn lệnh xem lại.
+**Dựa vào giả định:** như #012 + A23 (real-probe), A24 (real-probe vắng, chưa đo lúc 08:30), giới hạn places 3/60s (chạy khô 09:20 gửi 5 lệnh places trong ~30s vẫn 200 → giới hạn có thể khác; chưa đổi code). Mốc T+9,5 là lựa chọn [agent]: chừa ~3,5s cho xem + ticket-info (4/12 lúc T+1,4 ticket-info mất 3,7s; lúc T+13 book về 0,3s).
+**Kill criteria:** 1321 ở lệnh book → lỗi phễu (A24 sai lúc đông), tắt xem lại (`single_refresh_at_s=0`). ticket-info sau xem lại chưa về tới T+13+5 → dời xem lại sớm hơn. Kill criteria về mốc T+13 của #012 giữ nguyên, nay đo được nhờ bước 4.
+
+### Kết quả phát (mỗi ngày một dòng)
+
+| Ngày bắn | Ngày chơi | Diễn biến (giờ server) | Kết quả | Xem sau book |
+|---|---|---|---|---|
 
 ## #012 — [2026-12-03] [agent] Một phát book duy nhất, bắn SAU cửa sổ 930 giả (~T+13s)
 
@@ -100,6 +121,7 @@ Ghi chú 4/12: phễu chạy đúng (không 1321, gate còn sau ~8s chờ). Lúc
 - [owner] 2026-12-04 ~09:08 (trả lời câu hỏi của agent sau phát 4/12): hẹn tiếp cho ngày chơi = "6/12 (CN)" (phương án agent đề xuất: giữ T+13 thêm 1 ngày, khung 18:00, MIK rồi Tonkin, đặt được thì giữ vé)
 
 Đã hẹn 4/12 09:09 trên vps2: bắn 2026-12-05T08:30:00.05, ngày chơi 6/12, single_shot T+13 (không đổi code).
+- [owner] 2026-12-04 ~09:20 (trả lời câu hỏi của agent): thứ tự sân cho phát một lệnh = "Tonkin trước, MIK sau"; thêm cho phát 5/12 = "Làm cả (a) và (b)" — (a) xem lại sân ngay sau lệnh book để biết 930 thật hay giả; (b) xem lại sân ưu tiên ở khoảng T+10s, nếu đã kín thì book sân còn lại; vẫn đúng 1 lệnh book, mốc vẫn T+13s → #013
 
 ## #011 — [2026-12-03] [agent] Đợt probe giờ vắng 3/12: tìm đường đặt trúng ngay ở T+0
 
