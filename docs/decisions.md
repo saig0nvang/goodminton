@@ -87,7 +87,15 @@ Bỏ khỏi bản đầu sau chạy khô thật: xem lại ở T+9 (gây 1321, A
   11. Sửa nguồn trích dẫn: **làm** (log VPS chép về `.analysis/vps-sniper_runs-2026-12-03.log`).
 - **Decision:** #012 — quyết bởi: agent (theo ràng buộc owner "một phát")
 - **Owner đã được báo:** có (tóm tắt cuối)
-- **Outcome** (điền sau):
+- **Outcome** (điền sau): xem "Kết quả phát" bên dưới.
+
+### Kết quả phát (mỗi ngày một dòng)
+
+| Ngày bắn | Ngày chơi | Diễn biến (giờ server) | Kết quả | Xem lại sau phát |
+|---|---|---|---|---|
+| 4/12 | 5/12 18:00 | offset 154±175 ms, lùi 145 ms. places MIK/Tonkin T+0,20→0,94 (đều trống) · booking-time →T+1,44 · ticket-info CL05 T+1,44→5,16 (3,7s), CL06 →5,63 (200 cả hai) · book CL05 T+13,00→13,30 | **930**, không vé | 09:06: mọi sân 18:00 (5 khu) và 16:00 MIK/Tonkin KÍN → không phân biệt được 930 thật hay giả (người khác có thể đã đặt sau T+13). Kill criteria "kín ≥2 ngày": 1/2 |
+
+Ghi chú 4/12: phễu chạy đúng (không 1321, gate còn sau ~8s chờ). Lúc T+1,4 server chậm (ticket-info 3,7–4,2s) nhưng ở T+13 book về trong 0,3s. Log: `.analysis/vps-sniper_runs-2026-12-04.log`.
 
 ## #011 — [2026-12-03] [agent] Đợt probe giờ vắng 3/12: tìm đường đặt trúng ngay ở T+0
 
