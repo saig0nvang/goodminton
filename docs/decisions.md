@@ -85,6 +85,10 @@ Status quyết định: active | under review | replaced by #N
 |---|---|---|---|---|---|---|
 | 5/12 (chơi 6/12) | định T+13, thực tế T+16,95 (ticket-info sau xem lại mất 5,7s) | **930**, không vé | **GIẢ**: Tonkin CL06 vẫn trống ở 14 lần xem sau lệnh book, từ T+17,3 tới T+57,6 | MIK CL05 trống T+34,6 → kín T+37,6; S1 CL09 trống T+47,6 → kín T+56,6; 6 sân còn lại (Tonkin, CL10, S2 ×2, Masteri ×2) còn trống tới T+53–60. Không sân nào trong 8 sân kín trước T+34,6 | Không: 41 lệnh xem trong 43s đều 200 (A4 mới đúng cả lúc 08:30) | chờ owner hẹn; bước 2 (chạy khô `single_poll_before` ~08:40 5/12) CHƯA làm — agent không có phiên chạy lúc đó |
 
+- [owner] 2026-12-06 tối (phản hồi nhận định "tool bắn quá sớm" của review): "không phải sớm quá đâu, tôi đặt tay có vài lần chỉ 10s đã đặt được"
+
+**Hệ quả (agent, 6/12):** rút nhận định "bắn quá sớm" như nguyên nhân. Khớp history: vé owner tạo ở T+11,7 và T+12,0. Server CÓ nhận book quanh T+10 — nhưng không phải lệnh nào cũng được nhận. Còn hai giải thích, chưa phân biệt được: (1) lúc đông mỗi lệnh book chỉ được nhận với xác suất thấp, với mọi người (5/12: Tonkin trống ≥40s sau 930; owner: "thường thua", "có lần bấm lại được"; tool 0/15 vẫn khớp với xác suất ~10%/lệnh); (2) lệnh của tool bị xử khác app (A27). Dưới (1), một lệnh/ngày không thắng đều được ở bất kỳ mốc nào.
+
 ### Pivot memo — 2026-12-06 (signal 5: A12 bị bác, chạm kill criteria #012 "930 mà sân vẫn trống")
 
 - **Signal:** 5 · **Evidence:** `.analysis/vps-sniper_runs-2026-12-05.log`, bảng Kết quả #013/#014
