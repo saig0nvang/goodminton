@@ -90,5 +90,49 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((auth.logins, auth.token.access), (0, "old"))
 
 
+class LoginRetryWaitTests(unittest.TestCase):
+    def test_near_fire_retries_every_3s(self):
+        for n in (1, 5, 50):
+            self.assertEqual(main._login_retry_wait(n, 599), 3.0)
+
+    def test_far_from_fire_backs_off_to_cap(self):
+        waits = [main._login_retry_wait(n, 11 * 3600) for n in range(1, 12)]
+        self.assertEqual(waits[:5], [3.0, 6.0, 12.0, 24.0, 48.0])
+        self.assertEqual(max(waits), main.LOGIN_RETRY_MAX_WAIT_S)
+
+    def test_never_sleeps_into_last_10_minutes(self):
+        self.assertEqual(main._login_retry_wait(20, 700), 100.0)
+        self.assertEqual(main._login_retry_wait(20, 601), 3.0)
+
+    def test_overnight_attempts_bounded(self):
+        t, n = 11 * 3600.0, 0
+        while t > 2:
+            n += 1
+            t -= main._login_retry_wait(n, t)
+        self.assertLess(n, 400)          # trước đây ~13.000
+
+
+class LoginRetryLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_transient_errors_wait_per_schedule_then_succeed(self):
+        from app.auth import LoginError
+        waits, logs = [], []
+
+        class FlakyAuth(FakeAuth):
+            async def login(self):
+                self.logins += 1
+                if self.logins < 4:
+                    raise LoginError(400, 900, "503 Service Temporarily Unavailable")
+                self.token = Token(access="new", expires_at=time.time() + 86400)
+
+        async def fake_sleep(s):
+            waits.append(s)
+        auth = FlakyAuth()
+        with patch.dict(main._saved_token, {"token": None}), patch.object(main.asyncio, "sleep", fake_sleep):
+            ok = await main._ensure_logged_in(auth, FakeHttp(401), logs.append, time.time() + 3600)
+        self.assertTrue(ok)
+        self.assertEqual(sum("lỗi tạm thời" in m for m in logs), 3)
+        self.assertEqual(waits, [3.0, 6.0, 12.0])
+
+
 if __name__ == '__main__':
     unittest.main()

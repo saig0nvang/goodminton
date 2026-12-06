@@ -461,6 +461,20 @@ def _mark_returned(txn, booking_id) -> None:
                   target, txn, returned=True)
 
 
+LOGIN_RETRY_NEAR_S = 600      # còn dưới chừng này giây tới giờ bắn: thử lại login mỗi 3s
+LOGIN_RETRY_MAX_WAIT_S = 300  # còn xa giờ bắn: giãn dần 3, 6, 12... tối đa chừng này giây
+
+
+def _login_retry_wait(n: int, until_fire_s: float) -> float:
+    """Chờ bao lâu trước lần login thứ n+1. 6/12 tối IAM trả 503 liên tục: thử mỗi 3s suốt đêm là
+    ~13.000 lệnh login (503 của nginx cũng là mã chặn tần suất mặc định). Xa giờ bắn thì giãn dần,
+    nhưng không ngủ lố vào 10 phút cuối; gần giờ bắn thì 3s như cũ."""
+    if until_fire_s <= LOGIN_RETRY_NEAR_S:
+        return 3.0
+    wait = min(LOGIN_RETRY_MAX_WAIT_S, 3.0 * 2 ** max(0, n - 1))
+    return max(3.0, min(wait, until_fire_s - LOGIN_RETRY_NEAR_S))
+
+
 async def _ensure_logged_in(auth: Auth, http: httpx.AsyncClient, log, fire_epoch: float,
                             need_until: float = 0.0) -> bool:
     """Đảm bảo có token MÁY CHỦ còn chấp nhận và còn hạn tới `need_until`; không thì login retry.
@@ -502,10 +516,12 @@ async def _ensure_logged_in(auth: Auth, http: httpx.AsyncClient, log, fire_epoch
             if e.wrong_credentials:
                 log(f"⛔ Sai tài khoản/mật khẩu (401): {e.message}. Dừng.")
                 return False
-            log(f"⚠️ Login lần {n} lỗi tạm thời: {e}. Thử lại sau 3s...")
+            log(f"⚠️ Login lần {n} lỗi tạm thời: {e}. Thử lại sau "
+                f"{_login_retry_wait(n, fire_epoch - time.time()):.0f}s...")
         except Exception as e:  # noqa: BLE001
-            log(f"⚠️ Login lần {n} lỗi: {e!r}. Thử lại sau 3s...")
-        await asyncio.sleep(3)
+            log(f"⚠️ Login lần {n} lỗi: {e!r}. Thử lại sau "
+                f"{_login_retry_wait(n, fire_epoch - time.time()):.0f}s...")
+        await asyncio.sleep(_login_retry_wait(n, fire_epoch - time.time()))
     log("💥 Không đăng nhập được trước giờ bắn. Bỏ lỡ phiên này.")
     return False
 
