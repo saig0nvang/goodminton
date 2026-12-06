@@ -51,7 +51,7 @@ Status quyết định: active | under review | replaced by #N
 | A24 | Sau một lệnh xem lại (làm mất gate, A23), ticket-info lại đúng sân thì book qua được; trạng thái trống/kín trong places cập nhật ngay khi có vé | [agent] | real-probe (vắng) | 4/12 09:20: 5/12 14:00 Tonkin: places → ticket-info → places lại (T+3) → ticket-info → book T+6 = đặt được (đã hủy); places ngay sau book (T+6,5) = KÍN. Lúc 08:30 chưa đo |
 | A25 | Lúc một sân chuyển KÍN trong `places` = lúc lệnh book của người khác được server nhận (đo được "server nhận book từ giây nào" mà không tốn lệnh book) | [agent] | unverified lúc 08:30 | Lúc vắng 4/12 09:20: places 0,3s sau lệnh book của chính mình đã KÍN (A24). A15: sân HỦY thì không trống lại ngay → chiều kín→trống không dùng được | · 5/12 08:30: dùng được lúc đông (41 lệnh xem/43s đều 200, ~0,35s/lệnh từ T+19). Chưa kiểm độ trễ kín sau một lệnh book thành công lúc đông · **Giới hạn (review 6/12):** "không sân nào kín trước T+34,6" KHÔNG chứng minh server chưa nhận ai — người bấm app cũng bị nghẽn; độ trễ `isFull` lúc đông chưa đo
 | A26 | Sau ~T+60 không còn 930 giả (lệnh book vào sân còn trống thì được nhận) | [agent] | unverified | 1 mẫu: 3/12 tool đặt được Tonkin ở T+75,6. Chưa có lệnh book nào của tool trong T+17…T+75 |
-| A27 | Lệnh book của tool được server xử như lệnh của app lúc đông | [agent] | unverified | Tool 0/15 trong T+0,7…T+17 (đều 930); owner bấm app được nhận ở T+11,7…17,8 trong 10/15 vé. Chưa loại trừ khác biệt request (`total-point`, `classifies`, nhịp, đường mạng) |
+| A27 | Lệnh book của tool được server xử như lệnh của app lúc đông | [agent] | unverified | Tool 0/15 trong T+0,7…T+17 (đều 930); owner bấm app được nhận ở T+11,7…17,8 trong 10/15 vé. Chưa loại trừ khác biệt request (`total-point`, `classifies`, nhịp, đường mạng) | · **6/12 owner khẳng định: như nhau** → ngừng theo đuổi; chỉ mở lại nếu có bằng chứng lúc đông
 
 ## Missed
 <!-- Owner ghi khi agent kẹt hoặc bám hướng sai mà kit KHÔNG kích hoạt.
@@ -88,6 +88,10 @@ Status quyết định: active | under review | replaced by #N
 - [owner] 2026-12-06 tối (phản hồi nhận định "tool bắn quá sớm" của review): "không phải sớm quá đâu, tôi đặt tay có vài lần chỉ 10s đã đặt được"
 
 **Hệ quả (agent, 6/12):** rút nhận định "bắn quá sớm" như nguyên nhân. Khớp history: vé owner tạo ở T+11,7 và T+12,0. Server CÓ nhận book quanh T+10 — nhưng không phải lệnh nào cũng được nhận. Còn hai giải thích, chưa phân biệt được: (1) lúc đông mỗi lệnh book chỉ được nhận với xác suất thấp, với mọi người (5/12: Tonkin trống ≥40s sau 930; owner: "thường thua", "có lần bấm lại được"; tool 0/15 vẫn khớp với xác suất ~10%/lệnh); (2) lệnh của tool bị xử khác app (A27). Dưới (1), một lệnh/ngày không thắng đều được ở bất kỳ mốc nào.
+
+- [owner] 2026-12-06 tối: "chắc chắn server nhận lệnh của tool và của app như nhau"
+
+**Hệ quả (agent, 6/12):** bỏ hướng (2)/A27 theo khẳng định của owner (khớp capture 27/10 lúc vắng: request của app giống hệt tool từng byte; lúc đông agent không có bằng chứng ngược). Còn lại (1): lúc đông mỗi lệnh book được nhận với xác suất thấp. Không cần nhánh "gọi giống app" trong probe P.
 
 ### Pivot memo — 2026-12-06 (signal 5: A12 bị bác, chạm kill criteria #012 "930 mà sân vẫn trống")
 
