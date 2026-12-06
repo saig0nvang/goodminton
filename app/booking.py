@@ -683,7 +683,8 @@ POLL_STOP_BEFORE_REFRESH_S = 3.5    # ngừng theo dõi trước lúc xem lại 
 def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Target", clock, log=None,
                              book_at_s: float = 13.0, refresh_at_s: float | None = None,
                              check_after_book: bool = False, watch_until_s: float = 0.0,
-                             poll_before: bool = False, poll_interval_s: float = 1.0):
+                             poll_before: bool = False, poll_interval_s: float = 1.0,
+                             gate_deadline_s: float | None = None):
     """Attempt cho `sniper.run`: đi phễu từ T+0 nhưng chỉ gửi ĐÚNG 1 lệnh book, ở T+`book_at_s`.
 
     Vì sao: lúc 08:30 mọi lệnh book của tool trong ~12s đầu đều 930, trong đó nhiều lần là 930 giả
@@ -711,7 +712,11 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
       5. Theo dõi (#014, chỉ đo — không thêm lệnh book): `poll_before` xem các khu KHÁC khu ưu tiên
          mỗi `poll_interval_s` giây từ sau bước 1 tới trước lúc xem lại 3,5s; `watch_until_s` > 0 thì
          sau lệnh book xem mọi khu tới T+`watch_until_s`. Cuối cùng log mốc từng sân chuyển KÍN =
-         lúc server thật sự nhận lệnh book của người khác. Lỗi xem -> dừng theo dõi."""
+         lúc server thật sự nhận lệnh book của người khác. Lỗi xem -> dừng theo dõi.
+      Chờ ticket-info (#015): tới mốc book mà sân ưu tiên cao nhất còn trống chưa có ticket-info 200
+      thì CHỜ đúng sân đó (không nhảy sang sân sau chỉ vì sân sau xong trước); sân đó hết lượt thì
+      sang sân kế. Hạn chót T+`gate_deadline_s` (mặc định mốc book + 5s). `book_at_s=0` = book ngay
+      khi có ticket-info 200."""
     def _log(msg: str) -> None:
         if log:
             log(msg)
@@ -730,6 +735,7 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
         courts.sort(key=lambda c: (court_rank(c[2], target.court_codes), areas.index(c[0])))
     area_order = list(dict.fromkeys(c[0] for c in courts))
     refresh = refresh_at_s is not None and 0 < refresh_at_s < book_at_s
+    deadline_s = gate_deadline_s if gate_deadline_s is not None else book_at_s + SINGLE_TI_GRACE_S
     state = {"free": {}, "gate": {}, "viewed": set(), "booked": None}
 
     def _t() -> str:
@@ -844,7 +850,7 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
         return True
 
     async def _gate_loop(place_id: int, code: str) -> None:
-        while not state["gate"].get(code) and clock() < book_at_s + SINGLE_TI_GRACE_S:
+        while not state["gate"].get(code) and clock() < deadline_s:
             if await _ticket(place_id, code) or calls["ticket-info"] >= limits["ticket-info"]:
                 return
             await asyncio.sleep(SINGLE_TI_RETRY_S)
@@ -995,13 +1001,19 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
 
             # 3. Đúng 1 lệnh book.
             await asyncio.sleep(max(0.0, book_at_s - clock()))
-            choice = _choice()
-            waiting = [g for c, g in gates.items() if not g.done()]
-            if choice is None and waiting:
-                _log(f"    ↳ [{_t()}] tới giờ book nhưng ticket-info còn đang bay -> chờ tối đa "
-                     f"{SINGLE_TI_GRACE_S:.0f}s")
-                await asyncio.wait(waiting, timeout=SINGLE_TI_GRACE_S, return_when=asyncio.FIRST_COMPLETED)
-                choice = _choice()
+            choice, said = None, False
+            for _, pid, code in courts:                # theo thứ tự ưu tiên
+                if not state["free"].get(code):
+                    continue
+                g = gates.get(code)
+                if not state["gate"].get(code) and g is not None and not g.done():
+                    if not said:
+                        _log(f"    ↳ [{_t()}] chờ ticket-info {code} (hạn chót T+{deadline_s:.1f}s)")
+                        said = True
+                    await asyncio.wait([g], timeout=max(0.0, deadline_s - clock()))
+                if state["gate"].get(code):
+                    choice = (pid, code)
+                    break
             for g in gates.values():
                 g.cancel()
             for g in gates.values():

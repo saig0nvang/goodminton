@@ -174,6 +174,8 @@ class SniperSettings:
     # giờ xem lại — mặc định tắt tới khi chạy khô với server thật.
     single_watch_until_s: float = 60.0
     single_poll_before: bool = False
+    # #015: hạn chót chờ ticket-info trước lệnh book (giây sau T-0). 0 = mốc book + 5s (như #012–#014).
+    single_gate_deadline_s: float = 0.0
     late_retry_after_s: float = 61.0
     # True = lúc bắn GỌI booking-time + places LIVE để lấy đúng timeConstraintId/placeId +
     # trạng thái trống THẬT từ server rồi mới POST (giống app). False = đút mã cứng (0 API,

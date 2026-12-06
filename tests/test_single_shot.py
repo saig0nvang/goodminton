@@ -511,5 +511,139 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(s.books(), [])
 
 
+class SlowTicketServer(WatchServer):
+    """`ti_delay` = {placeUtilityId: giây} — ticket-info về chậm (server nghẽn)."""
+
+    def __init__(self, ti_delay=None, **kw):
+        super().__init__(**kw)
+        self.ti_delay = dict(ti_delay or {})
+
+    async def ticket_info(self, bdate, puid, tc):
+        self._rec(f"ticket-info {puid}")
+        await asyncio.sleep(self.ti_delay.get(puid, 0))
+        if self.ti_fail.get(puid, 0) > 0:
+            self.ti_fail[puid] -= 1
+            raise ApiError(400, 1321, "thao tác bất thường")
+        if not self.viewed:
+            raise ApiError(400, 1321, "chưa xem khung")
+        self.gate.add(puid)
+
+
+def shoot_now(server, deadline=0.6):
+    logs = []
+
+    async def go():
+        fn = make_single_shot_attempt(server, server, target(("Tonkin", "MIK")), clock=server.clock, log=logs.append,
+                                      book_at_s=0.0, refresh_at_s=None, check_after_book=True,
+                                      gate_deadline_s=deadline)
+        return await fn(1)
+    with patch.object(booking_mod, "SINGLE_TI_RETRY_S", 0.02), patch.object(booking_mod, "SINGLE_TI_GRACE_S", 0.2):
+        return asyncio.run(go()), logs
+
+
+class BookNowTests(unittest.TestCase):
+    """#015: mồi một lần, book NGAY khi sân ưu tiên có ticket-info 200; vẫn đúng 1 lệnh book."""
+
+    def ti_done(self, s, puid):
+        return next(t for t, w in s.calls if w == f"ticket-info {puid}")
+
+    def test_books_priority_court_as_soon_as_its_ticket_info_returns(self):
+        s = SlowTicketServer(ti_delay={652: 0.10, 1345: 0.02})   # MIK xong trước, Tonkin xong sau
+        res, _ = shoot_now(s)
+        self.assertTrue(res.success)
+        self.assertEqual([w for _, w in s.books()], ["book CL06"])   # chờ Tonkin, không nhảy sang MIK
+        t_book = s.books()[0][0]
+        self.assertGreaterEqual(t_book, self.ti_done(s, 652) + 0.10)
+        self.assertLess(t_book, 0.10 + 0.08)                        # không chờ thêm vô cớ
+
+    def test_priority_court_never_passes_falls_to_next_court(self):
+        s = SlowTicketServer(ti_fail={652: 99})
+        res, _ = shoot_now(s)
+        self.assertEqual([w for _, w in s.books()], ["book CL05"])
+        self.assertLessEqual(sum(w.startswith("ticket-info") for _, w in s.calls), 5)
+
+    def test_ticket_info_slower_than_old_grace_still_books_before_deadline(self):
+        s = SlowTicketServer(ti_delay={652: 0.35, 1345: 0.35})      # chậm hơn ân hạn cũ 0,2s
+        res, _ = shoot_now(s, deadline=0.6)
+        self.assertTrue(res.success)
+        self.assertEqual([w for _, w in s.books()], ["book CL06"])
+
+    def test_deadline_passed_no_book(self):
+        s = SlowTicketServer(ti_delay={652: 0.5, 1345: 0.5})
+        res, _ = shoot_now(s, deadline=0.2)
+        self.assertFalse(res.success)
+        self.assertIn("không sân nào qua được ticket-info", res.message)
+        self.assertEqual(s.books(), [])
+
+    def test_no_view_between_last_ticket_info_and_book(self):
+        s = SlowTicketServer(ti_delay={652: 0.05})
+        res, _ = shoot_now(s)
+        self.assertTrue(res.success)
+        n = [w for _, w in s.calls]
+        book = next(i for i, w in enumerate(n) if w.startswith("book "))
+        first_ti = min(i for i, w in enumerate(n) if w.startswith("ticket-info"))
+        self.assertFalse([w for w in n[first_ti:book] if w.startswith(("places", "booking-time"))])
+        self.assertEqual(n[:first_ti].count("places 131") + n[:first_ti].count("places 262"), 2)
+
+    def test_930_is_final(self):
+        s = SlowTicketServer(book_code=930)
+        res, _ = shoot_now(s)
+        self.assertEqual(res.code, 930)
+        self.assertFalse(res.retryable)
+        self.assertEqual(len(s.books()), 1)
+
+
+class RunOneBookNowWiringTests(unittest.IsolatedAsyncioTestCase):
+    async def test_gate_deadline_from_config(self):
+        seen = {}
+
+        def fake_factory(*a, **k):
+            seen.update(k)
+
+            async def attempt(i):
+                return AttemptResult(False, "x", retryable=False)
+            return attempt
+
+        class FakeHttp:
+            async def get(self, *a, **k):
+                return SimpleNamespace(status_code=200)
+
+        class FakeClient:
+            async def __aenter__(self):
+                return FakeHttp()
+
+            async def __aexit__(self, *a):
+                return False
+
+        async def fake_run(*a, **k):
+            return AttemptResult(False, "x", retryable=False)
+
+        async def ok(*a, **k):
+            return True
+
+        async def offset(*a, **k):
+            return 0.0, 0.01
+
+        from datetime import datetime, timedelta, timezone
+        fire = datetime.now(timezone(timedelta(hours=7))) + timedelta(seconds=1)
+        cfg = SimpleNamespace(sniper=SniperSettings(fire_at_iso=fire.isoformat(), single_book_at_s=0.0,
+                                                    single_refresh_at_s=0.0, single_gate_deadline_s=20.0),
+                              booking_tokens="none", device_id="x", transport="dart",
+                              account=SimpleNamespace(phone="0900000000", get_password=lambda: "pw"))
+        with patch.object(main.client_mod, "make_client", lambda **k: FakeClient()), \
+                patch.object(main, "Auth", lambda *a: SimpleNamespace(token=None)), \
+                patch.object(main, "_ensure_logged_in", ok), \
+                patch.object(main, "measure_offset_precise", offset), \
+                patch.object(main, "Catalog", lambda http, auth: None), \
+                patch.object(main, "Booking", lambda http, auth, tp: None), \
+                patch.object(main, "make_single_shot_attempt", fake_factory), \
+                patch.object(main, "run", fake_run), \
+                patch.object(main, "_store_result", lambda *a, **k: None):
+            await main._run_one(cfg, target(("Tonkin", "MIK")))
+        self.assertEqual(seen["book_at_s"], 0.0)
+        self.assertIsNone(seen["refresh_at_s"])
+        self.assertEqual(seen["gate_deadline_s"], 20.0)
+
+
 if __name__ == "__main__":
     unittest.main()

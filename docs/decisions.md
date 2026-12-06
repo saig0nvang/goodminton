@@ -59,6 +59,26 @@ Status quyết định: active | under review | replaced by #N
 
 ---
 
+## #015 — [2026-12-06] [agent] Mồi một lần, book NGAY khi ticket-info xong (không chờ mốc giờ)
+
+- [owner] 2026-12-06 tối: "đồng ý, book ngay, hẹn cho ngày chơi 8/12"
+
+**Status:** active (phát 7/12 08:30, ngày chơi 8/12)
+**Vì sao:** căn cứ của mốc T+12/13 đã sụp (930 không gắn với cửa sổ giờ cố định — 5/12 930 ở T+17 khi sân trống; mốc owner T+11,7 là giới hạn tay người). Dữ liệu tool: trước T+12 0/6, T+12–17 0/4 → không có bằng chứng đợi tốt hơn. Owner muốn "nhanh nhất có thể".
+**Approach:** `single_refresh_at_s=0` (tắt xem lại → đúng luồng #012 đã chạy thật lúc 08:30 ngày 4/12), `single_book_at_s=0`, `single_gate_deadline_s=20`:
+1. T+0: booking-time ∥ places Tonkin ∥ places MIK.
+2. Xem xong: ticket-info mọi sân trống, song song (lỗi → gửi lại sau 1s, tối đa 5 lệnh).
+3. Book ĐÚNG 1 lần ngay khi sân ưu tiên cao nhất còn trống có ticket-info 200. Sân ưu tiên chưa xong thì CHỜ nó (không nhảy sang sân sau chỉ vì sân sau xong trước); sân ưu tiên hết lượt/thất bại thì sang sân kế. Hạn chót T+20: chưa có sân nào qua → không book.
+4. Sau lệnh book: theo dõi 5 khu tới T+60 (#014, chỉ xem).
+**Thay code:** tham số `gate_deadline_s` (mặc định = mốc book + 5s như cũ); chờ theo thứ tự ưu tiên thay vì "sân nào xong trước". Mặc định code giữ nguyên #013; giá trị #015 đặt trong config trên vps2.
+**Dựa vào giả định:** A2/A3 (phễu), A13 (quyền book theo sân), A20 (giữ quyền — lúc đông đo được ≥8s ngày 4/12), hai sân giữ quyền song song (4/12 lúc đông: ti CL05 rồi CL06, book CL05 vẫn qua cổng), A23 (không xem sau ticket-info). Chạy khô server thật trước phát: KHÔNG làm được (sau 17:30 6/12 → 1059; phát lúc 08:30 7/12) — luồng này = luồng 4/12 đã chạy thật lúc đông, chỉ khác mốc book và cách chờ.
+**Kill criteria:** lệnh book bị 1321 → lỗi phễu khi book quá sát ticket-info lúc đông, quay về mốc có khoảng đệm. Không book được vì quá hạn T+20 → ticket-info lúc đông chậm hơn dự kiến, nới hạn/ xem log.
+
+### Kết quả (mỗi ngày một dòng)
+
+| Ngày bắn | Ngày chơi | Diễn biến | Kết quả | Theo dõi sau book |
+|---|---|---|---|---|
+
 ## #014 — [2026-12-04] [agent] Kế hoạch tìm mốc sớm nhất cho MỘT lệnh book: đo lúc sân bị lấy
 
 - [owner] 2026-12-04 ~17:50: "tôi vẫn chỉ muốn đặt 1 lần, nhanh nhất có thể thôi, lên kế hoạch test, kiểm tra các thứ đi"
