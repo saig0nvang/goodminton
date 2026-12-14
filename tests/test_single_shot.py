@@ -843,6 +843,25 @@ class RetryTests(unittest.TestCase):
         b = [i for i, w in enumerate(n) if w.startswith("book ")]
         self.assertEqual(n[b[1] + 1:b[2]], ["places 131", "ticket-info 652"])
 
+    def test_fast_rebook_1321_turns_fast_mode_off_for_the_session(self):
+        s = RetryServer(book_codes=[930] * 6)
+        orig, state = s.book, {"n": 0}
+
+        async def book(opt):
+            state["n"] += 1
+            if state["n"] == 2:
+                s._rec(f"book {opt.label[-4:]}")
+                return AttemptResult(False, "thao tác bất thường (code=1321)", retryable=True, code=1321)
+            return await orig(opt)
+        s.book = book
+        res, logs = shoot_retry(s, max_books=9, fast=2)
+        self.assertTrue(res.success)
+        n = self.seq(s)
+        b = [i for i, w in enumerate(n) if w.startswith("book ")]
+        for a, c in zip(b[1:], b[2:]):                # sau lệnh 1321: mọi lệnh book đều qua một vòng đủ
+            self.assertEqual(n[a + 1:c], ["places 131", "ticket-info 652"])
+        self.assertTrue(any("book lại ngay bị 1321" in m for m in logs))
+
     def test_fast_rebooks_respect_min_gap(self):
         s = RetryServer(book_codes=[930, 930])
         shoot_retry(s, fast=2, gap=0.08)

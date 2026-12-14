@@ -1120,6 +1120,7 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                 return ""
 
             ti_fails, fast_left, had_unknown = 0, fast_rebooks, res.unknown
+            fast_n, was_fast = fast_rebooks, False    # fast_n về 0 nếu lệnh book lại ngay bị 1321
             if retry and not res.success:
                 why_stop = _judge(res)
             pause = cnt["other"] > 0
@@ -1134,11 +1135,15 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                     _log(f"    ↳ [{_t()}] mã lỗi lạ code={res.code} -> chờ {SINGLE_RETRY_OTHER_WAIT_S:.0f}s rồi bấm lại")
                     await asyncio.sleep(SINGLE_RETRY_OTHER_WAIT_S)
                     pause = False
-                if res.code == SOLD_OUT_CODE and fast_left > 0 and state["gate"].get(code):
+                if was_fast and res.code == ABNORMAL_CODE and fast_n:
+                    fast_n = 0                        # lúc đông quyền book không sống qua 930 -> thôi book lại ngay
+                    _log(f"    ↳ [{_t()}] lệnh book lại ngay bị 1321 -> từ giờ luôn xem lại + ticket-info trước mỗi lệnh book")
+                was_fast = res.code == SOLD_OUT_CODE and fast_left > 0 and fast_n > 0 and bool(state["gate"].get(code))
+                if was_fast:
                     fast_left -= 1                    # A20: quyền book còn sau 930 -> book lại ngay, không xem
                     nxt = (pid, code)
                 else:
-                    fast_left = fast_rebooks
+                    fast_left = fast_n
                     nxt = await _look_again(code)
                     viewed_after = True
                     if isinstance(nxt, AttemptResult):

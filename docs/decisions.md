@@ -66,6 +66,8 @@ Status quyết định: active | under review | replaced by #N
 
 - [owner] 2026-12-14 (agent hỏi: hẹn bắn 08:30 sáng mai 15/12 cho ngày chơi 16/12, khung 18:00, Tonkin trước rồi MIK, đặt được thì giữ vé?): "Hẹn sáng mai 15/12 (Recommended)"
 
+- [owner] 2026-12-14 chiều (agent hỏi: sáng mai có bật "đặt lại ngay, không xem lại sân" không — agent đề nghị chưa bật; muốn bật thì nhắn "bật luôn"): "bật luôn"
+
 **Status:** active — thay ràng buộc "Chỉ một phát duy nhất" (3/12) bằng lời owner 14/12 ở trên. Đã cài vps2 14/12 14:41 và hẹn phát 15/12 08:30 (ngày chơi 16/12).
 **Vì sao:** 930 lúc đông không có nghĩa hết chỗ (5/12: Tonkin trống ≥40s sau 930; 12/12 owner bấm 3 lần cùng sân mới được). Một lệnh/ngày: 0/2 phát đã bắn (4/12, 5/12).
 **Approach:** lệnh book đầu giữ nguyên #015 (book ngay khi ticket-info của sân ưu tiên xong). Nếu 930 (hoặc 1321): lặp tới khi đặt được / mọi sân đã chọn kín / hết `single_max_books` lệnh / quá T+`single_retry_until_s`:
@@ -90,6 +92,7 @@ Dừng ngay khi 401/1102, hoặc 2 lệnh book 1321 liên tiếp. Sau cùng vẫ
 - Server thật 14:53 (vắng): 20 vòng xem → ticket-info → book vào sân kín trong 22s — 20 lệnh book đều 930, không 1321, không bị chặn tần suất.
 - Server thật 14:55 (vắng), `single_fast_rebooks=3`: 12 lệnh book trong 12s theo nhịp 1 lệnh đủ phễu + 3 lệnh book lại ngay (cách 1s) — đều 930, không 1321 → quyền book sống qua ít nhất 3 lệnh 930 liền (A20, vắng). Lúc 08:30 chưa đo.
 - Đã cài vps2 14:56 và hẹn lại phát 15/12 08:30 với 30 lệnh / T+180, `single_fast_rebooks=0`. Các lần chạy khô đăng nhập từ laptop làm token trên vps2 bị 401; lần hẹn lại đã đăng nhập mới. Không chạy probe nào nữa trước phát bắn.
+- Owner "bật luôn" → phát 15/12 chạy `single_fast_rebooks=3` (giá trị đã chạy khô 14:55): nhịp = 1 lệnh đủ phễu + tối đa 3 lệnh book lại ngay cách 1s, rồi xem lại → ticket-info → lặp. Thêm chốt: lệnh book lại ngay bị 1321 (quyền book không sống qua 930 lúc đông) → tắt book lại ngay cho hết phiên, quay về vòng đủ; lệnh đủ phễu kế tiếp cũng 1321 → dừng (2 lệnh 1321 liền). Kill criteria riêng: bị chặn tần suất / mã lỗi lạ ngay sau các lệnh book lại ngay → tắt, báo owner.
 - Chỉ đo được lúc 08:30 (phát 15/12 sẽ ghi vào log): thời gian mỗi vòng lúc đông, có bị chặn tần suất không, có lệnh bấm lại nào được nhận khi sân còn trống không, lệnh book đầu của #015.
 
 **Sửa kèm (lỗi lộ ra 7/12):** `_ensure_logged_in` — 403/429/5xx mà thân không phải JSON (Cloudflare/nginx) không còn bị coi là token hỏng: giữ token, hỏi lại `user/me` mỗi 20s, tới sát giờ bắn vẫn bị chặn thì vẫn bắn bằng token đang có. Chỉ 401 / phản hồi JSON của app mới dẫn tới đăng nhập lại.
