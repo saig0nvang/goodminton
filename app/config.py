@@ -179,13 +179,16 @@ class SniperSettings:
     # #016 (owner 14/12: "đồng ý, tool làm như tôi"): lệnh book bị 930/1321 mà xem lại sân còn trống thì
     # xem -> ticket-info -> book lại như owner bấm tay; dừng khi đặt được, mọi sân đã chọn kín, đủ
     # single_max_books lệnh, hoặc quá T+single_retry_until_s. single_max_books=1 = một lệnh như #012–#015.
-    # 30 lệnh / T+180s: trần an toàn, không phải nhịp — lúc đông mỗi vòng mất 2–6s; sân từng còn trống
-    # tới T+57 (5/12) và T+75 (3/12, lần duy nhất tool đặt được), nên 8 lệnh có thể hết trước lúc đó.
-    single_max_books: int = 30
+    # 120 lệnh / T+180s: trần an toàn, không phải nhịp. Sân từng còn trống tới T+57 (5/12) và T+75 (3/12,
+    # lần duy nhất tool đặt được); hết nghẽn tool gửi ~1 lệnh/giây nên trần 30 cũ hết ở ~T+45 (review 14/12).
+    single_max_books: int = 120
     single_retry_until_s: float = 180.0
     # > 0: sau một lệnh 930, book lại ngay cùng sân chừng này lần bằng quyền book đang có (không xem lại)
     # rồi mới đi một vòng xem -> ticket-info -> book. Mặc định TẮT (chờ owner quyết; A20 mới đo lúc vắng).
     single_fast_rebooks: int = 0
+    # > 0 (và single_fast_rebooks > 0): trước T+single_fast_until_s chỉ book lại ngay, không xem lại
+    # (đoạn nghẽn đầu phiên một vòng xem -> ticket-info mất 5–8s: 5/12). Hết cửa sổ: xem lại rồi về nhịp thường.
+    single_fast_until_s: float = 0.0
     late_retry_after_s: float = 61.0
     # True = lúc bắn GỌI booking-time + places LIVE để lấy đúng timeConstraintId/placeId +
     # trạng thái trống THẬT từ server rồi mới POST (giống app). False = đút mã cứng (0 API,

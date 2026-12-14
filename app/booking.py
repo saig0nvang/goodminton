@@ -684,6 +684,7 @@ SINGLE_RETRY_GAP_S = 1.0            # hai lệnh book cách nhau ít nhất ch�
 SINGLE_RETRY_TI_FAILS = 3           # ticket-info lỗi liên tiếp chừng này lần khi bấm lại -> dừng
 SINGLE_RETRY_OTHER_WAIT_S = 5.0     # lệnh book bị mã lỗi lạ (vd giới hạn "60s") -> chờ rồi bấm lại
 SINGLE_RETRY_OTHER_MAX = 3          # mã lỗi lạ liên tiếp chừng này lần -> dừng
+SINGLE_FAST_MIN_CYCLE_S = 1.5       # vòng xem -> ticket-info nhanh hơn mức này thì khỏi book lại ngay (ngoài cửa sổ đầu)
 RETRY_BOOK_CODES = (SOLD_OUT_CODE, ABNORMAL_CODE)
 
 
@@ -692,7 +693,8 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                              check_after_book: bool = False, watch_until_s: float = 0.0,
                              poll_before: bool = False, poll_interval_s: float = 1.0,
                              gate_deadline_s: float | None = None,
-                             max_books: int = 1, retry_until_s: float = 0.0, fast_rebooks: int = 0):
+                             max_books: int = 1, retry_until_s: float = 0.0, fast_rebooks: int = 0,
+                             fast_until_s: float = 0.0):
     """Attempt cho `sniper.run`: đi phễu từ T+0, lệnh book đầu ở T+`book_at_s`; `max_books` = 1 thì
     chỉ gửi ĐÚNG 1 lệnh book (#012–#015), > 1 thì bấm lại như owner bấm tay (#016, xem cuối).
 
@@ -737,7 +739,12 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
       ngân sách 3/5 lệnh của phát đầu (places không bị chặn — A4, đo cả 08:30).
       `fast_rebooks` = n > 0 (mặc định TẮT): sau một lệnh 930, book lại NGAY cùng sân tối đa n lần bằng
       quyền book đang có (A20: quyền không mất sau 930 — mới đo lúc vắng), không xem lại, rồi mới đi
-      một vòng xem -> ticket-info -> book."""
+      một vòng xem -> ticket-info -> book. `fast_until_s` > 0 (cần `fast_rebooks` > 0): trước mốc đó chỉ
+      book lại ngay, không giới hạn số lần và không xem lại — đoạn nghẽn đầu phiên một vòng xem ->
+      ticket-info mất 5–8s (5/12), đúng khoảng T+11…18 mà owner hay đặt được bằng tay; lệnh book đầu tiên
+      sau mốc đi một vòng đủ rồi về nhịp thường. Ngoài cửa sổ đó chỉ book lại ngay khi vòng xem ->
+      ticket-info vừa rồi mất hơn SINGLE_FAST_MIN_CYCLE_S (vòng nhanh thì đi vòng đủ: không thưa hơn mà
+      lệnh nào cũng có ticket-info mới). Lệnh book lại ngay bị 1321 thì tắt hết cho tới cuối phiên."""
     def _log(msg: str) -> None:
         if log:
             log(msg)
@@ -1121,6 +1128,7 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
 
             ti_fails, fast_left, had_unknown = 0, fast_rebooks, res.unknown
             fast_n, was_fast = fast_rebooks, False    # fast_n về 0 nếu lệnh book lại ngay bị 1321
+            cycle_s = float("inf")                    # thời gian vòng xem -> ticket-info gần nhất (chưa đo = coi là chậm)
             if retry and not res.success:
                 why_stop = _judge(res)
             pause = cnt["other"] > 0
@@ -1138,12 +1146,20 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                 if was_fast and res.code == ABNORMAL_CODE and fast_n:
                     fast_n = 0                        # lúc đông quyền book không sống qua 930 -> thôi book lại ngay
                     _log(f"    ↳ [{_t()}] lệnh book lại ngay bị 1321 -> từ giờ luôn xem lại + ticket-info trước mỗi lệnh book")
-                was_fast = res.code == SOLD_OUT_CODE and fast_left > 0 and fast_n > 0 and bool(state["gate"].get(code))
+                in_window = clock() < fast_until_s    # đoạn nghẽn đầu phiên: một vòng xem -> ticket-info mất nhiều giây
+                # Ngoài cửa sổ đầu chỉ book lại ngay khi vòng đủ vừa rồi CHẬM: vòng đủ nhanh (~1s lúc hết nghẽn)
+                # thì book lại ngay không dày hơn mà mất lượt ticket-info mới (review 14/12, H3).
+                slow = cycle_s > SINGLE_FAST_MIN_CYCLE_S
+                was_fast = res.code == SOLD_OUT_CODE and fast_n > 0 and bool(state["gate"].get(code)) and \
+                    (in_window or (fast_left > 0 and slow))
                 if was_fast:
-                    fast_left -= 1                    # A20: quyền book còn sau 930 -> book lại ngay, không xem
+                    # A20: quyền book còn sau 930 -> book lại ngay, không xem. Trong cửa sổ đầu không đếm
+                    # lượt; hết cửa sổ thì lệnh kế đi một vòng đủ ngay (đã lâu chưa xem lại sân).
+                    fast_left = 0 if in_window else fast_left - 1
                     nxt = (pid, code)
                 else:
                     fast_left = fast_n
+                    t_cycle = clock()
                     nxt = await _look_again(code)
                     viewed_after = True
                     if isinstance(nxt, AttemptResult):
@@ -1166,6 +1182,9 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                         await asyncio.sleep(SINGLE_TI_RETRY_S)
                         continue
                     ti_fails = 0
+                    cycle_s = clock() - t_cycle
+                    if fast_n:
+                        _log(f"    ↳ [{_t()}] vòng xem + ticket-info mất {cycle_s:.1f}s")
                 await asyncio.sleep(max(0.0, sent + SINGLE_RETRY_GAP_S - clock()))
                 if clock() >= retry_until_s:
                     why_stop = f"quá hạn bấm lại T+{retry_until_s:.0f}s"

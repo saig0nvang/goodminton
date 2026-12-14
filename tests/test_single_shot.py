@@ -625,17 +625,19 @@ class RetryServer(SlowTicketServer):
         return AttemptResult(True, f"ĐẶT ĐƯỢC {opt.label}", transaction_id=99)
 
 
-def shoot_retry(server, max_books=5, until=1.0, watch_until=0.0, gap=0.02, fast=0):
+def shoot_retry(server, max_books=5, until=1.0, watch_until=0.0, gap=0.02, fast=0, fast_until=0.0, min_cycle=0.0):
     logs = []
 
     async def go():
         fn = make_single_shot_attempt(server, server, target(("Tonkin", "MIK")), clock=server.clock, log=logs.append,
                                       book_at_s=0.0, refresh_at_s=None, check_after_book=True,
                                       gate_deadline_s=0.6, watch_until_s=watch_until, poll_interval_s=0.02,
-                                      max_books=max_books, retry_until_s=until, fast_rebooks=fast)
+                                      max_books=max_books, retry_until_s=until, fast_rebooks=fast,
+                                      fast_until_s=fast_until)
         return await fn(1)
     with patch.object(booking_mod, "SINGLE_TI_RETRY_S", 0.02), patch.object(booking_mod, "SINGLE_TI_GRACE_S", 0.2), \
             patch.object(booking_mod, "SINGLE_RETRY_GAP_S", gap), \
+            patch.object(booking_mod, "SINGLE_FAST_MIN_CYCLE_S", min_cycle), \
             patch.object(booking_mod, "SINGLE_RETRY_OTHER_WAIT_S", 0.05):
         return asyncio.run(go()), logs
 
@@ -868,6 +870,76 @@ class RetryTests(unittest.TestCase):
         t = [x for x, _ in s.books()]
         self.assertGreaterEqual(min(t[1] - t[0], t[2] - t[1]), 0.08)
 
+    def test_fast_until_keeps_rebooking_without_view_during_the_early_window(self):
+        # Đoạn nghẽn đầu phiên: một vòng xem -> ticket-info mất nhiều giây, nên trước T+fast_until chỉ book lại.
+        s = RetryServer(book_codes=[930] * 7)
+        res, _ = shoot_retry(s, max_books=20, fast=2, gap=0.05, fast_until=0.3)
+        self.assertTrue(res.success)
+        n, b = self.seq(s), [i for i, (_, w) in enumerate(s.calls) if w.startswith("book ")]
+        t = [x for x, w in s.calls if w.startswith("book ")]
+        early = [k for k in range(1, len(b)) if t[k - 1] < 0.25]       # lệnh trước đó còn nằm sâu trong cửa sổ
+        self.assertGreater(len(early), 2)                            # nhiều hơn `fast` = 2 lệnh liền
+        for k in early:
+            self.assertEqual(b[k] - b[k - 1], 1)                     # không lệnh xem/ticket-info nào ở giữa
+
+    def test_first_book_after_the_early_window_goes_through_a_view_cycle(self):
+        s = RetryServer(book_codes=[930] * 12)
+        shoot_retry(s, max_books=20, until=2.0, fast=2, gap=0.05, fast_until=0.3)
+        n = self.seq(s)
+        b = [i for i, w in enumerate(n) if w.startswith("book ")]
+        t = [x for x, w in s.calls if w.startswith("book ")]
+        k = next(k for k in range(1, len(b)) if b[k] - b[k - 1] > 1)   # lệnh book đầu tiên có xem lại trước nó
+        self.assertEqual(n[b[k - 1] + 1:b[k]], ["places 131", "ticket-info 652"])
+        self.assertGreaterEqual(t[k - 1], 0.3 - 0.06)                # chỉ xảy ra khi cửa sổ đã hết
+        self.assertEqual((b[k + 1] - b[k], b[k + 2] - b[k + 1]), (1, 1))   # sau đó về nhịp thường: 2 lệnh lại ngay
+        self.assertEqual(n[b[k + 2] + 1:b[k + 3]], ["places 131", "ticket-info 652"])
+
+    def test_fast_until_1321_still_turns_fast_mode_off(self):
+        s = RetryServer(book_codes=[930] * 4)
+        orig, state = s.book, {"n": 0}
+
+        async def book(opt):
+            state["n"] += 1
+            if state["n"] == 3:
+                s._rec(f"book {opt.label[-4:]}")
+                return AttemptResult(False, "thao tác bất thường (code=1321)", retryable=True, code=1321)
+            return await orig(opt)
+        s.book = book
+        res, logs = shoot_retry(s, max_books=20, fast=2, gap=0.02, fast_until=5.0)
+        self.assertTrue(res.success)
+        n = self.seq(s)
+        b = [i for i, w in enumerate(n) if w.startswith("book ")]
+        for a, c in zip(b[2:], b[3:]):                # sau lệnh 1321: mọi lệnh book đều qua một vòng đủ, dù còn trong cửa sổ
+            self.assertEqual(n[a + 1:c], ["places 131", "ticket-info 652"])
+
+    def test_fast_until_needs_fast_rebooks_enabled(self):
+        s = RetryServer(book_codes=[930, 930])
+        shoot_retry(s, fast=0, fast_until=5.0)
+        n = self.seq(s)
+        b = [i for i, w in enumerate(n) if w.startswith("book ")]
+        for a, c in zip(b, b[1:]):
+            self.assertEqual(n[a + 1:c], ["places 131", "ticket-info 652"])
+
+    def test_fast_rebooks_skipped_when_the_view_cycle_is_quick(self):
+        # Hết nghẽn: vòng đủ ~1s -> đi vòng đủ cho mọi lệnh (lệnh nào cũng có ticket-info mới), khỏi book lại ngay.
+        s = RetryServer(book_codes=[930] * 4)
+        res, _ = shoot_retry(s, max_books=9, fast=2, min_cycle=0.5)
+        self.assertTrue(res.success)
+        n = self.seq(s)
+        b = [i for i, w in enumerate(n) if w.startswith("book ")]
+        self.assertEqual((b[1] - b[0], b[2] - b[1]), (1, 1))         # chưa đo vòng nào -> coi là chậm -> book lại ngay
+        for a, c in zip(b[2:], b[3:]):                               # đã đo được vòng nhanh -> luôn vòng đủ
+            self.assertEqual(n[a + 1:c], ["places 131", "ticket-info 652"])
+
+    def test_fast_rebooks_kept_when_the_view_cycle_is_slow(self):
+        s = RetryServer(book_codes=[930] * 5, ti_delay={652: 0.12})
+        res, _ = shoot_retry(s, max_books=9, until=3.0, fast=2, min_cycle=0.1)
+        self.assertTrue(res.success)
+        n = self.seq(s)
+        b = [i for i, w in enumerate(n) if w.startswith("book ")]
+        self.assertEqual(n[b[2] + 1:b[3]], ["places 131", "ticket-info 652"])
+        self.assertEqual((b[4] - b[3], b[5] - b[4]), (1, 1))         # vòng vừa rồi chậm -> lại book lại ngay
+
     def test_watch_runs_after_final_book_and_never_books(self):
         s = RetryServer(book_codes=[930])
         res, logs = shoot_retry(s, watch_until=0.5)
@@ -929,7 +1001,8 @@ class RunOneBookNowWiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen["book_at_s"], 0.0)
         self.assertIsNone(seen["refresh_at_s"])
         self.assertEqual(seen["gate_deadline_s"], 20.0)
-        self.assertEqual((seen["max_books"], seen["retry_until_s"], seen["fast_rebooks"]), (30, 180.0, 0))   # #016
+        self.assertEqual((seen["max_books"], seen["retry_until_s"], seen["fast_rebooks"], seen["fast_until_s"]),
+                         (120, 180.0, 0, 0.0))   # #016; trần 30 hết ở ~T+45 (review 14/12) -> 120
 
 
 if __name__ == "__main__":

@@ -13,6 +13,9 @@ Status quyết định: active | under review | replaced by #N
 - [owner] Chế độ chạy: solo
 - [owner] 2026-12-02 (sau khi agent đưa ra các hướng: khu khác, giờ khác, đặt tay khi được báo, canh sân nhả, tài khoản người quen): "tôi không chấp nhận tất cả những thứ bạn nói. tôi muốn tool tự đặt được cho khung hot là 18h, mục đích chính chỉ mik + tonkin, các sân khác là optional khi tôi muốn, chỉ cài một lần, tôi không muốn bấm điện thoại vì phải thao tác UI, thường thua, chấp nhận mọi rủi ro"
 - [owner] 2026-12-02, cách thử H2 (930 lúc 08:30 là "hết chỗ giả"): "để thử H2, mai cứ đặt bất kì sân nào khác không hot, ít người tranh, vào giờ vắng kiểu 10h sáng là được"
+- [owner] 2026-12-14 tối: "nghiên cứu lại từ đầu, còn cách nào mà ta có thể bỏ sót không?"
+- [owner] 2026-12-14 tối (đặt bằng lệnh /goal của phiên làm việc): "tôi cần đặt được sân vào giờ cao điểm, muốn đặt sân nào thì phải đặt được sân đó"
+- [owner] 2026-12-14 tối (sau khi agent nêu 4 chỗ chưa thử: nhịp bấm còn thưa, máy chạy ở Đức, lệnh đặt cho ngày chưa mở "cần bạn đồng ý", tài khoản phụ cùng căn hộ): "tùy bạn, tôi sẽ dành hết tất cả slot đặt sân tuần này cho bạn để test, cứ đặt rồi hủy tùy thích"
 
 ## Assumptions
 <!-- Giả định về hệ thống bên ngoài (API Vinhomes). real-probe* = chỉ thử giờ vắng, chưa ở cao điểm 08:30. -->
@@ -46,12 +49,14 @@ Status quyết định: active | under review | replaced by #N
 | A19 | 15 vé 18:00 owner bấm tay thắng lúc 08:30 có giờ tạo T+11,7s…T+53,5s (phân bố là tốc độ người bấm, không chứng minh cơ chế); tool chưa từng thắng lúc cao điểm trừ T+75,6s ngày 3/12. Book trong ~10–16s đầu có thể nhận 930 dù sân chưa bị lấy hẳn | [agent] | unverified (cơ chế) | 15 vé thắng 29/08–28/11 (API bỏ qua `page`, 50 vé khác nhau) (`.analysis/history-2026-12-03.json`, giờ tạo 11,7 / 12,0 / 14,8 / 15,0 / 15,5 / 15,7 / 17,0 / 17,3 / 17,4 / 17,8 / 20,7 / 22,5 / 24,5 / 31,1 / 53,5s); tool 930 ở T+1…T+16 các ngày 11/07, 29/10, 30/10, 31/10 (`sniper_runs.log` laptop; vps2 `~/goodminton/sniper_runs.log`); 29/10 places báo trống ~T+14 rồi 930 (api_notes §4g). App có tính năng hàng chờ (`BOOKING_QUEUE_UTILITY`, `customer-utility-queue/app/{id}`, accept/reject có đếm ngược) — chưa rõ có liên quan |
 | A20 | Gate của book (sau ticket-info 200) còn hiệu lực ≥90s nếu không xem khung khác, và không mất sau một lần book 930 | [agent] | real-probe (vắng) | 3/12 10:16–10:19: book lại cùng sân 15s sau 930 → 930; book 90s sau ticket-info → 930 (sân kín: 930 = đã qua gate) |
 | A21 | Book bị 930 KHÔNG tính vào giới hạn 3 lệnh/60s và lặp lại không sinh 1321 | [agent] | real-probe (vắng) | 3/12 10:20: 5 lệnh book sân kín trong 18,5s đều 930 | · **14/12 14:40 (vắng), đúng nhịp bấm lại #016:** 6 vòng xem → ticket-info → book vào sân kín trong 6,2s (lệnh book cách nhau ~1,15s) → 6 lệnh book đều 930, 7 ticket-info và 7 lệnh xem đều 200, không 1321, không bị chặn tần suất (`.analysis/p_retry_dry.py`). Lúc 08:30 chưa đo
-| A22 | Hai lệnh book song song vào 2 sân cùng khung đều thành công (hạn mức không chặn lệnh đồng thời) | [agent] | real-probe (vắng) 1/1 | 3/12 10:15: CL04 ∥ CL10 4/12 14:00 → cả hai OK, đã hủy cả hai. Owner muốn một phát → KHÔNG dùng |
+| A22 | Hai lệnh book song song vào 2 sân cùng khung đều thành công (hạn mức không chặn lệnh đồng thời) | [agent] | real-probe (vắng) 1/1 | 3/12 10:15: CL04 ∥ CL10 4/12 14:00 → cả hai OK, đã hủy cả hai. Owner muốn một phát → KHÔNG dùng · 14/12: dòng "một phát" đã được owner thay, nhưng agent vẫn KHÔNG dùng: ra 2 vé rồi hủy 1 là vượt hạn mức nhờ lỗi tranh chấp của server, và sân bị hủy không trống lại ngay (A15) → cư dân khác mất sân đó. Chỉ làm nếu owner yêu cầu rõ |
 | A23 | Gate của book mất nếu có lệnh XEM (places) sau ticket-info; ticket-info gửi chồng lúc lệnh xem đang bay vẫn có hiệu lực nếu xem về trước | [agent] | real-probe (vắng) | 3/12 10:29: places → ticket-info → places lại → book = 1321 (V1, sân kín); ticket-info ∥ places → book = đặt được (V2), đối chứng V3 đặt được (đã hủy cả hai). Giải thích A16b cũ. Chạy khô một phát bản đầu (xem lại ở T+3 sau ticket-info) → 1321 |
 | A24 | Sau một lệnh xem lại (làm mất gate, A23), ticket-info lại đúng sân thì book qua được; trạng thái trống/kín trong places cập nhật ngay khi có vé | [agent] | real-probe (vắng) | 4/12 09:20: 5/12 14:00 Tonkin: places → ticket-info → places lại (T+3) → ticket-info → book T+6 = đặt được (đã hủy); places ngay sau book (T+6,5) = KÍN. Lúc 08:30 chưa đo |
 | A25 | Lúc một sân chuyển KÍN trong `places` = lúc lệnh book của người khác được server nhận (đo được "server nhận book từ giây nào" mà không tốn lệnh book) | [agent] | unverified lúc 08:30 | Lúc vắng 4/12 09:20: places 0,3s sau lệnh book của chính mình đã KÍN (A24). A15: sân HỦY thì không trống lại ngay → chiều kín→trống không dùng được | · 5/12 08:30: dùng được lúc đông (41 lệnh xem/43s đều 200, ~0,35s/lệnh từ T+19). Chưa kiểm độ trễ kín sau một lệnh book thành công lúc đông · **Giới hạn (review 6/12):** "không sân nào kín trước T+34,6" KHÔNG chứng minh server chưa nhận ai — người bấm app cũng bị nghẽn; độ trễ `isFull` lúc đông chưa đo
 | A26 | Sau ~T+60 không còn 930 giả (lệnh book vào sân còn trống thì được nhận) | [agent] | unverified | 1 mẫu: 3/12 tool đặt được Tonkin ở T+75,6. Chưa có lệnh book nào của tool trong T+17…T+75 |
-| A27 | Lệnh book của tool được server xử như lệnh của app lúc đông | [agent] | unverified | Tool 0/15 trong T+0,7…T+17 (đều 930); owner bấm app được nhận ở T+11,7…17,8 trong 10/15 vé. Chưa loại trừ khác biệt request (`total-point`, `classifies`, nhịp, đường mạng) | · **6/12 owner khẳng định: như nhau** → ngừng theo đuổi; chỉ mở lại nếu có bằng chứng lúc đông
+| A27 | Lệnh book của tool được server xử như lệnh của app lúc đông | [agent] | unverified | Tool 0/15 trong T+0,7…T+17 (đều 930); owner bấm app được nhận ở T+11,7…17,8 trong 10/15 vé. Chưa loại trừ khác biệt request (`total-point`, `classifies`, nhịp, đường mạng) | · **6/12 owner khẳng định: như nhau** → ngừng theo đuổi; chỉ mở lại nếu có bằng chứng lúc đông · **Review 14/12:** khác biệt đã biết về GIÁ TRỊ (cấu trúc và `cs` thì khớp): app gửi `bookingDate` = giờ mở màn hình + 24h, tool gửi 12:00 trưa ngày chơi; tool gửi `device-inf` máy ảo và `app-version-name: 1.6.0`; tool bỏ `classifies`/`total-point`. Giờ vắng không ảnh hưởng (hàng chục lần đặt được, kể cả T+75,6 ngày 3/12). Mở lại khi: 2 phát đủ sức bền mà không lệnh nào của tool được nhận trong khi sân có người khác lấy
+| H3 | 930 lúc đông KHÔNG phải do giữ chỗ / khoá gắn với ticket-info hay lệnh book của người khác | [agent] | unverified | Owner nêu 14/12 ("có người vào thẳng bước cuối, chiếm slot nhưng không xác nhận"); review 14/12 mục 3. Một tài khoản không kiểm được. Ngược: 3/12 khung 10:00 Tonkin (không ai tranh) vẫn 930 ở T+9,6/12,1; 5/12 Tonkin trống ≥40s sau 930. Nếu sai: thứ cần dày là vòng ticket-info → book, không phải lệnh book lại ngay. Cách đọc từ log: lệnh được nhận là lệnh book lại ngay (quyền cũ) hay lệnh ngay sau ticket-info mới |
+| A28 | Quyền book sống qua ≥15 lệnh 930 liền (cách 1s) lúc đông, và ~1 lệnh book/giây trong 2 phút không bị chặn tần suất / Cloudflare | [agent] | unverified lúc 08:30 | Vắng 14/12: 3 lệnh 930 liền giữ quyền (14:55), 20 lệnh/22s không bị chặn (14:53); 3/12: quyền giữ 90s. Cửa sổ `single_fast_until_s` và trần 120 lệnh dựa vào đây; chốt: lệnh book lại ngay bị 1321 → tắt, 3 mã lạ → dừng, 403/429 → dừng |
 
 ## Missed
 <!-- Owner ghi khi agent kẹt hoặc bám hướng sai mà kit KHÔNG kích hoạt.
@@ -95,9 +100,59 @@ Dừng ngay khi 401/1102, hoặc 2 lệnh book 1321 liên tiếp. Sau cùng vẫ
 - Owner "bật luôn" → phát 15/12 chạy `single_fast_rebooks=3` (giá trị đã chạy khô 14:55): nhịp = 1 lệnh đủ phễu + tối đa 3 lệnh book lại ngay cách 1s, rồi xem lại → ticket-info → lặp. Thêm chốt: lệnh book lại ngay bị 1321 (quyền book không sống qua 930 lúc đông) → tắt book lại ngay cho hết phiên, quay về vòng đủ; lệnh đủ phễu kế tiếp cũng 1321 → dừng (2 lệnh 1321 liền). Kill criteria riêng: bị chặn tần suất / mã lỗi lạ ngay sau các lệnh book lại ngay → tắt, báo owner.
 - Chỉ đo được lúc 08:30 (phát 15/12 sẽ ghi vào log): thời gian mỗi vòng lúc đông, có bị chặn tần suất không, có lệnh bấm lại nào được nhận khi sân còn trống không, lệnh book đầu của #015.
 
+**Bổ sung 14/12 tối (agent; owner yêu cầu "nghiên cứu lại từ đầu", rồi đặt goal và cho cả tuần để thử — 3 dòng [owner] mới ở Owner brief):**
+- **Lỗi cấu hình đã cài (agent và reviewer cùng thấy, độc lập):** bật `single_fast_rebooks=3` mà giữ trần 30 lệnh → lệnh thứ 30 ở ~T+42 (mô phỏng code thật với độ trễ 5/12), TRƯỚC các mốc muộn sân còn đặt được (T+53,5 / ≥T+57,6 / T+75,6). Hạn T+180 không bao giờ tới lượt. → `single_max_books` mặc định **120** (≈T+130 với ~1 lệnh/giây; qua mọi mốc muộn đã đo, vẫn có trần).
+- **Lỗ hổng nhịp trong đoạn nghẽn:** với 3 lệnh book lại ngay rồi một vòng đủ, đoạn T+9…T+16 không có lệnh book nào (vòng xem 1,8s + ticket-info 4,5–5,7s lúc nghẽn — 5/12), đúng khoảng T+11,7…17,8 chứa 10/15 vé owner bấm tay thắng. → `single_fast_until_s` (mặc định 0 = tắt; phát 15/12 đặt **20**): trước mốc đó chỉ book lại ngay cùng sân mỗi 1s, không xem lại; lệnh đầu tiên sau mốc đi một vòng đủ.
+- **Hết nghẽn thì vòng đủ không thưa hơn book lại ngay** (1,1 so với 1,0 giây/lệnh — review 14/12) mà lệnh nào cũng có ticket-info mới (phủ cả H3) → ngoài cửa sổ đầu chỉ book lại ngay khi vòng xem → ticket-info vừa rồi mất hơn `SINGLE_FAST_MIN_CYCLE_S` = 1,5s; log thêm thời gian từng vòng.
+- Mô phỏng (code thật, server giả, độ trễ 5/12; `scratchpad/sim2.py`, không gọi mạng): bản cũ book ở T+6,3 7,3 8,3 9,3 **16,0** 17,0; bản mới T+6,3 rồi mỗi 1,0s tới T+20, sau đó mỗi 1,1s (mỗi lệnh một vòng đủ), 38 lệnh tới T+45,7.
+- Đánh đổi của cửa sổ đầu: Tonkin bị người khác lấy trong T+6…20 thì tới ~T+21 tool mới thấy và sang MIK (bản cũ thấy ở ~T+11 nhưng vì ticket-info nghẽn cũng phải ~T+16 mới book MIK). Chấp nhận vì goal mới của owner là đúng sân mình muốn.
+- 171/171 test (6 test mới; gỡ điều kiện cửa sổ → 3 test đỏ, gỡ điều kiện "vòng chậm" → 1 test đỏ). **Server thật: CHƯA chạy được** (đổi lúc 21:30, ngoài khung 08:30–17:30 mọi lệnh trả 1059) → phát 15/12 là lần chạy thật đầu tiên của hai điều kiện mới. Phần lõi "book lại ngay bằng quyền cũ" đã chạy khô thật 14:55.
+- Sửa test nối dây: giá trị mong đợi (30, 180, 0) → (120, 180, 0, 0.0) vì đổi mặc định có chủ ý, không phải nới test cho qua.
+
+**Cách đọc log phát 15/12 (ghi TRƯỚC khi có kết quả):**
+1. Lệnh được nhận (nếu có) là lệnh book lại ngay hay lệnh ngay sau ticket-info mới; ở mốc nào. Book lại ngay được nhận → H3 sai với lần đó. Chỉ lệnh sau ticket-info mới được nhận, lặp lại vài ngày → nghiêng H3.
+2. Lệnh book lại ngay có bị 1321 không (A20/A28 lúc đông).
+3. Có mã lỗi lạ / bị chặn tần suất không, ở lệnh thứ mấy (A21/A28).
+4. Thời gian mỗi vòng xem → ticket-info sau T+20 (log mới).
+5. Lúc dừng: vì sân kín (kín ở mốc nào), hết 120 lệnh, hay T+180; MIK kín lúc nào.
+6. 08:27–08:30 có 403 Cloudflare không.
+
+**Kill criteria thêm:** (a) 403 Cloudflare lại xuất hiện quanh 08:27–08:30 → IP máy chủ ở Đức là nghi phạm chính: đưa owner phương án chạy từ IP Việt Nam (L9), không tự vá thêm ở tầng đăng nhập. (b) Thua vì hết lệnh/hết giờ khi sân còn trống ở lần xem cuối → KHÔNG tính vào "3 phát liền không lệnh nào được nhận"; nâng trần. (c) Lệnh book lại ngay bị 1321 ngay lần đầu lúc đông → A28 sai: tắt `single_fast_rebooks`, đi vòng đủ.
+
+**Kế hoạch thử tuần 15–19/12 [agent] (owner cho cả tuần, "cứ đặt rồi hủy tùy thích"):**
+- Mỗi sáng 08:30: một phát #016 thật vào 18:00 Tonkin → MIK; mỗi ngày đổi tối đa MỘT thứ theo log hôm trước. Đặt được thì GIỮ vé (đó chính là goal; owner muốn bỏ thì nhắn, agent hủy) — hôm đó hết hạn mức nên không probe giờ vắng.
+- Hôm không đặt được (còn hạn mức), giờ vắng, đặt được thì hủy ngay: (1) lệnh nào giữ được quyền book mà vẫn biết sân kín — `classifies` / `places` khu khác / `booking-time` chen giữa ticket-info và book (sân kín: 930 = quyền còn, 1321 = mất) → nếu có, bỏ được đoạn "mù" của cửa sổ đầu; (2) ticket-info lặp lại không cần xem lại, chen giữa các lệnh book; (3) L7: đọc cấu hình hàng chờ đúng tham số `utilityCode`; (4) L8: MỘT lệnh book cho ngày chưa mở, khung không ai tranh, chỉ để biết mã lỗi (930 → "hết chỗ" đầu phiên có thể là "ngày chưa mở"); lỡ đặt được thì hủy ngay, không dùng làm đường đặt sân.
+- Nếu 2 phát liền cho thấy 930 không phụ thuộc lệnh của mình (L4): một sáng bắn vào khung không ai tranh ở nhiều mốc.
+
 **Sửa kèm (lỗi lộ ra 7/12):** `_ensure_logged_in` — 403/429/5xx mà thân không phải JSON (Cloudflare/nginx) không còn bị coi là token hỏng: giữ token, hỏi lại `user/me` mỗi 20s, tới sát giờ bắn vẫn bị chặn thì vẫn bắn bằng token đang có. Chỉ 401 / phản hồi JSON của app mới dẫn tới đăng nhập lại.
 
-**Đã dựa vào / phải bù:** #015 (lệnh book đầu, chưa từng chạy lúc 08:30), A23/A24 (xem → ticket-info → book; real-probe vắng + 14/12), A21 (real-probe vắng, 14/12 đúng nhịp), A4 (places không bị chặn; real-probe cả 08:30 5/12), A20 không dùng (không book lại bằng quyền cũ). Phải bù: không — nhưng ngân sách `calls`/`limits` 3/5 lệnh của phát đầu là quyết định [agent] cũ (A4 cũ) mà phần bấm lại phải đi vòng qua bằng `budget=False` và `_look` riêng; chỗ này là signal 7 mức nhẹ, ghi nhận, chưa gỡ vì ngân sách cũ vẫn bảo vệ phát đầu lúc 08:30 (chưa đo ticket-info >5/60s lúc đông).
+**Đã dựa vào / phải bù:** #015 (lệnh book đầu, chưa từng chạy lúc 08:30), A23/A24 (xem → ticket-info → book; real-probe vắng + 14/12), A21 (real-probe vắng, 14/12 đúng nhịp), A4 (places không bị chặn; real-probe cả 08:30 5/12), A20 + A28 (book lại bằng quyền cũ: A20 real-probe VẮNG, A28 unverified lúc 08:30 — cửa sổ T+20 và trần 120 dựa vào đây), H3 unverified. Chỉ đánh một sân tại một thời điểm (Tonkin tới khi kín mới sang MIK). Phải bù: không — nhưng ngân sách `calls`/`limits` 3/5 lệnh của phát đầu là quyết định [agent] cũ (A4 cũ) mà phần bấm lại phải đi vòng qua bằng `budget=False` và `_look` riêng; chỗ này là signal 7 mức nhẹ, ghi nhận, chưa gỡ vì ngân sách cũ vẫn bảo vệ phát đầu lúc 08:30 (chưa đo ticket-info >5/60s lúc đông).
+
+### Pivot memo — 2026-12-14 tối
+
+- **Date:** 2026-12-14
+- **Signal:** owner yêu cầu xét lại ("nghiên cứu lại từ đầu, còn cách nào mà ta có thể bỏ sót không?")
+- **Evidence:** docs/decisions.md, `.analysis/` (log 3–5/12, 14/12; dữ liệu giải mã app), mô phỏng `sim_budget.py` của reviewer
+- **Review file:** docs/reviews/2026-12-14-xet-lai-tu-dau-don-bay-bo-sot.md
+- **Verdict:** fix-implementation (giữ #016; trần 30 lệnh hết quá sớm; 11 đòn bẩy chưa thử)
+- **Điểm reviewer nêu & cách xử lý:**
+  1. Trần 30 lệnh, O1 hay O2: **O1, nâng lên 120** (reviewer đề nghị ~80; 120 để hạn dừng chính là "đặt được / sân kín" như lời owner, vẫn có trần).
+  2. Hết trần mà sân còn trống: trần đủ lớn để điều kiện dừng là sân kín hoặc ~T+130; không thêm nhánh "lệnh muộn".
+  3. Xen kẽ Tonkin/MIK: **không làm, không hỏi lại** — owner vừa nói "muốn đặt sân nào thì phải đặt được sân đó" → giữ "hết Tonkin mới sang MIK". Sau cửa sổ đầu mỗi lệnh đều xem lại nên sang MIK ngay khi Tonkin kín.
+  4. H3: đã thêm vào bảng Assumptions (unverified) + cách đọc log ghi trước; probe 2 tài khoản chờ owner có tài khoản phụ.
+  5. `fast_rebooks=3`: **làm khác reviewer** (xem dưới); báo owner hai hệ quả trong tóm tắt.
+  6. 403 Cloudflare: kill criteria (a) ở trên.
+  7. Các sáng không chơi: owner đã cho cả tuần 15–19/12 → kế hoạch thử ở trên.
+  8. A22 (2 lệnh song song): không dùng, lý do ghi ở ô A22; báo owner.
+  9. L8 (book ngày chưa mở): owner trả lời "tùy bạn" → làm MỘT lệnh giờ vắng chỉ để lấy mã lỗi, đặt được thì hủy; không dùng làm đường đặt.
+  10. L6 (tài khoản phụ cùng căn hộ): đã nêu với owner 14/12 tối, nhắc lại trong tóm tắt.
+  11. L7 (hàng chờ): vào kế hoạch giờ vắng.
+  12. A27/L10: đã ghi khác biệt và điều kiện mở lại vào ô A27.
+  13. "Đã dựa vào / phải bù": cập nhật ở dưới.
+- **Đi ngược reviewer (1 điểm):** reviewer khuyên không đổi code trước phát 15/12 (O3: "code chưa chạy khô thật mà đưa vào phát bắn") và giữ nguyên `fast_rebooks=3`. Agent vẫn đổi: thêm cửa sổ `single_fast_until_s=20` và điều kiện "vòng chậm mới book lại ngay". Lý do: (i) sau review owner đặt goal mới và cho cả tuần để thử, nên phát 15/12 là phát thử — hỏng thì mất 1/5 buổi thử, không mất buổi chơi; (ii) lỗ hổng T+9…16 nằm đúng khoảng owner hay thắng tay, chờ thêm một ngày là bỏ một lần đo ở đó; (iii) thay đổi nhỏ (hai điều kiện), 171 test + mutation, và lỗi phía server đã có chốt cũ che (1321 → tắt book lại ngay). Rủi ro còn lại, nói thẳng: hai điều kiện mới chưa từng chạy với server thật; nếu máy chủ lúc đông chặn chuỗi ~15 lệnh book liền thì phát này dừng sớm hơn bản cũ.
+- **Decision:** giữ #016; nâng trần 120; cửa sổ book lại ngay tới T+20; ngoài cửa sổ chỉ book lại ngay khi vòng đủ chậm — quyết bởi: agent (cấu hình + thay đổi gọn trong một module, đảo ngược được)
+- **Owner đã được báo:** có (tóm tắt 14/12 tối)
+- **Outcome** (điền sau):
 
 ### Kết quả (mỗi ngày một dòng)
 
