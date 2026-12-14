@@ -78,6 +78,9 @@ Status quyết định: active | under review | replaced by #N
 
 | Ngày bắn | Ngày chơi | Diễn biến | Kết quả | Theo dõi sau book |
 |---|---|---|---|---|
+| 7/12 | 8/12 18:00 | 6/12 21:10–21:28: máy chủ 503, 44 lần đăng nhập mới OK. 7/12 08:27:01 kiểm token → **403 trang HTML của Cloudflare** (không phải JSON của app); code coi là token hỏng → đăng nhập lại 59 lần cách 3s, đều 403 → 08:29:58 "Không đăng nhập được trước giờ bắn" | **KHÔNG BẮN** — #015 chưa được thử | — |
+
+Ghi chú (đọc lại 14/12, log `.analysis/vps-sniper_runs-2026-12-14.log`): 14/12 14:25 từ vps2 gọi thử 1 lần: `/user/me` 401 JSON, đăng nhập OK → hết bị chặn. Chưa biết vì sao 403 sáng 7/12 (bị chặn do 44+ lần đăng nhập tối 6/12, hay máy chủ siết Cloudflare sau sự cố 503, hay chặn theo giờ cao điểm). Từ 8/12 tới 14/12 không có phát nào được hẹn. Lỗi code: 403 HTML ở tầng Cloudflare bị coi là "token bị từ chối" → bỏ token đang tốt và dội 59 lệnh đăng nhập.
 
 ## #014 — [2026-12-04] [agent] Kế hoạch tìm mốc sớm nhất cho MỘT lệnh book: đo lúc sân bị lấy
 
