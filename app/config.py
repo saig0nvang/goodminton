@@ -176,6 +176,11 @@ class SniperSettings:
     single_poll_before: bool = False
     # #015: hạn chót chờ ticket-info trước lệnh book (giây sau T-0). 0 = mốc book + 5s (như #012–#014).
     single_gate_deadline_s: float = 0.0
+    # #016 (owner 14/12: "đồng ý, tool làm như tôi"): lệnh book bị 930/1321 mà xem lại sân còn trống thì
+    # xem -> ticket-info -> book lại như owner bấm tay; dừng khi đặt được, mọi sân đã chọn kín, đủ
+    # single_max_books lệnh, hoặc quá T+single_retry_until_s. single_max_books=1 = một lệnh như #012–#015.
+    single_max_books: int = 8
+    single_retry_until_s: float = 90.0
     late_retry_after_s: float = 61.0
     # True = lúc bắn GỌI booking-time + places LIVE để lấy đúng timeConstraintId/placeId +
     # trạng thái trống THẬT từ server rồi mới POST (giống app). False = đút mã cứng (0 API,

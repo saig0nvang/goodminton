@@ -134,5 +134,72 @@ class LoginRetryLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(waits, [3.0, 6.0, 12.0])
 
 
+class SeqHttp:
+    """user/me trả lần lượt các phản hồi (status, content-type); hết danh sách thì lặp cái cuối."""
+
+    def __init__(self, *responses):
+        self.responses, self.calls = list(responses), 0
+
+    async def get(self, *a, **k):
+        status, ctype = self.responses[min(self.calls, len(self.responses) - 1)]
+        self.calls += 1
+
+        class R:
+            status_code = status
+            headers = {"content-type": ctype}
+        return R()
+
+
+CF = (403, "text/html; charset=UTF-8")
+
+
+class EdgeBlockTests(unittest.IsolatedAsyncioTestCase):
+    """7/12: Cloudflare trả 403 HTML -> code cũ bỏ token tốt, dội 59 lệnh đăng nhập, bỏ phiên."""
+
+    async def run_check(self, http, until_fire=3600.0):
+        logs, waits = [], []
+        now = [time.time()]
+
+        async def fake_sleep(s):
+            waits.append(s)
+            now[0] += s
+        auth = FakeAuth()
+        old = Token(access="old", expires_at=time.time() + 86400)
+        with patch.dict(main._saved_token, {"token": old}), patch.object(main.asyncio, "sleep", fake_sleep), \
+                patch.object(main.time, "time", lambda: now[0]):
+            ok = await main._ensure_logged_in(auth, http, logs.append, now[0] + until_fire)
+        return ok, auth, logs, waits
+
+    async def test_cloudflare_403_keeps_token_no_login_and_rechecks(self):
+        http = SeqHttp(CF, CF, (200, "application/json"))
+        ok, auth, logs, waits = await self.run_check(http)
+        self.assertTrue(ok)
+        self.assertEqual((auth.logins, auth.token.access), (0, "old"))
+        self.assertEqual(waits, [main.EDGE_BLOCK_RECHECK_S] * 2)
+
+    async def test_blocked_until_fire_time_still_shoots_with_old_token(self):
+        http = SeqHttp(CF)
+        ok, auth, logs, waits = await self.run_check(http, until_fire=180.0)
+        self.assertTrue(ok)
+        self.assertEqual((auth.logins, auth.token.access), (0, "old"))
+        self.assertLess(http.calls, 12)                  # 7/12: 59 lệnh trong 3 phút
+        self.assertTrue(any("vẫn bắn" in m for m in logs))
+
+    async def test_nginx_503_html_is_not_a_token_rejection(self):
+        http = SeqHttp((503, "text/html"), (200, "application/json"))
+        ok, auth, _, _ = await self.run_check(http)
+        self.assertEqual((ok, auth.logins), (True, 0))
+
+    async def test_app_401_json_still_logs_in(self):
+        http = SeqHttp((401, "application/json"))
+        ok, auth, _, _ = await self.run_check(http)
+        self.assertEqual((ok, auth.logins, auth.token.access), (True, 1, "new"))
+
+    async def test_block_then_401_logs_in(self):
+        http = SeqHttp(CF, (401, "application/json"))
+        ok, auth, _, _ = await self.run_check(http)
+        self.assertEqual((ok, auth.logins), (True, 1))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -593,6 +593,178 @@ class BookNowTests(unittest.TestCase):
         self.assertEqual(len(s.books()), 1)
 
 
+class RetryServer(SlowTicketServer):
+    """`book_codes` = mã trả về cho từng lệnh book đã QUA cổng, lần lượt (None = đặt được); hết danh sách
+    thì đặt được. `book_delay` = giây trễ của lệnh book."""
+
+    def __init__(self, book_codes=(), book_delay=0.0, ti_always_fail_after=None, **kw):
+        super().__init__(**kw)
+        self.book_codes, self.book_delay = list(book_codes), book_delay
+        self.ti_always_fail_after = ti_always_fail_after     # từ lệnh ticket-info thứ n trở đi: lỗi
+        self.n_ti = 0
+
+    async def ticket_info(self, bdate, puid, tc):
+        self.n_ti += 1
+        if self.ti_always_fail_after is not None and self.n_ti > self.ti_always_fail_after:
+            self._rec(f"ticket-info {puid}")
+            raise ApiError(400, 1321, "thao tác bất thường")
+        await super().ticket_info(bdate, puid, tc)
+
+    async def book(self, opt):
+        self._rec(f"book {opt.label[-4:]}")
+        await asyncio.sleep(self.book_delay)
+        if opt.place_utility_id not in self.gate:
+            return AttemptResult(False, "thao tác bất thường (code=1321)", retryable=True, code=1321)
+        code = self.book_codes.pop(0) if self.book_codes else None
+        if code:
+            return AttemptResult(False, f"lỗi (code={code})", retryable=True, code=code)
+        return AttemptResult(True, f"ĐẶT ĐƯỢC {opt.label}", transaction_id=99)
+
+
+def shoot_retry(server, max_books=5, until=1.0, watch_until=0.0, gap=0.02):
+    logs = []
+
+    async def go():
+        fn = make_single_shot_attempt(server, server, target(("Tonkin", "MIK")), clock=server.clock, log=logs.append,
+                                      book_at_s=0.0, refresh_at_s=None, check_after_book=True,
+                                      gate_deadline_s=0.6, watch_until_s=watch_until, poll_interval_s=0.02,
+                                      max_books=max_books, retry_until_s=until)
+        return await fn(1)
+    with patch.object(booking_mod, "SINGLE_TI_RETRY_S", 0.02), patch.object(booking_mod, "SINGLE_TI_GRACE_S", 0.2), \
+            patch.object(booking_mod, "SINGLE_RETRY_GAP_S", gap):
+        return asyncio.run(go()), logs
+
+
+class RetryTests(unittest.TestCase):
+    """#016 (owner 14/12: "đồng ý, tool làm như tôi"): 930 mà sân còn trống -> xem lại -> ticket-info -> book lại."""
+
+    def seq(self, s):
+        return [w for _, w in s.calls]
+
+    def test_930_court_still_free_rebooks_same_court_until_accepted(self):
+        s = RetryServer(book_codes=[930, 930])
+        res, logs = shoot_retry(s)
+        self.assertTrue(res.success)
+        self.assertEqual([w for _, w in s.books()], ["book CL06"] * 3)
+        self.assertEqual(res.transaction_id, 99)
+
+    def test_every_rebook_is_preceded_by_view_then_ticket_info(self):
+        s = RetryServer(book_codes=[930, 930])
+        shoot_retry(s)
+        n = self.seq(s)
+        books = [i for i, w in enumerate(n) if w.startswith("book ")]
+        for a, b in zip(books, books[1:]):
+            between = n[a + 1:b]
+            self.assertIn("places 131", between)
+            self.assertEqual(between[-1], "ticket-info 652")           # ticket-info là lệnh cuối trước book (A23)
+            self.assertLess(between.index("places 131"), len(between) - 1)
+
+    def test_court_taken_after_930_moves_to_next_court(self):
+        s = RetryServer(book_codes=[930], taken_at={131: 0.03}, book_delay=0.05)   # Tonkin bị lấy lúc lệnh book đang bay
+        res, _ = shoot_retry(s)
+        self.assertTrue(res.success)
+        self.assertEqual([w for _, w in s.books()], ["book CL06", "book CL05"])
+
+    def test_all_selected_courts_full_stops_with_930(self):
+        s = RetryServer(book_codes=[930] * 9, taken_at={131: 0.03, 262: 0.03}, book_delay=0.05)
+        res, logs = shoot_retry(s)
+        self.assertFalse(res.success)
+        self.assertEqual(res.code, 930)
+        self.assertFalse(res.retryable)
+        self.assertEqual(len(s.books()), 1)
+        self.assertTrue(any("KÍN" in m and "dừng" in m for m in logs))
+
+    def test_stops_at_max_books(self):
+        s = RetryServer(book_codes=[930] * 20)
+        res, _ = shoot_retry(s, max_books=4)
+        self.assertFalse(res.success)
+        self.assertEqual(len(s.books()), 4)
+        self.assertEqual(res.code, 930)
+        self.assertIn("4", res.message)
+
+    def test_stops_at_time_limit(self):
+        s = RetryServer(book_codes=[930] * 200, book_delay=0.05)
+        res, _ = shoot_retry(s, max_books=100, until=0.3)
+        self.assertFalse(res.success)
+        self.assertGreaterEqual(len(s.books()), 2)
+        self.assertLess(s.books()[-1][0], 0.3)                          # không gửi lệnh book nào sau hạn
+        self.assertLess(len(s.books()), 12)
+
+    def test_min_gap_between_books(self):
+        s = RetryServer(book_codes=[930, 930])
+        shoot_retry(s, gap=0.08)
+        t = [x for x, _ in s.books()]
+        self.assertGreaterEqual(t[1] - t[0], 0.08)
+        self.assertGreaterEqual(t[2] - t[1], 0.08)
+
+    def test_max_books_one_keeps_single_shot(self):
+        s = RetryServer(book_codes=[930])
+        res, _ = shoot_retry(s, max_books=1)
+        self.assertEqual(len(s.books()), 1)
+        self.assertEqual(res.code, 930)
+
+    def test_quota_or_401_after_first_book_stops(self):
+        for status, code in ((400, 1102), (401, None)):
+            s = RetryServer(book_codes=[930] * 5, view_error={3: (status, code)})   # lệnh xem thứ 3 = xem lại
+            res, _ = shoot_retry(s)
+            self.assertFalse(res.success)
+            self.assertEqual(len(s.books()), 1)
+            self.assertFalse(res.retryable)
+
+    def test_quota_at_ticket_info_on_retry_stops_and_keeps_book_result(self):
+        s = RetryServer(book_codes=[930] * 5)
+        orig = s.ticket_info
+
+        async def ti(bdate, puid, tc):
+            if s.n_ti >= 2:
+                s.n_ti += 1
+                raise ApiError(400, 1102, "hết hạn mức")
+            await orig(bdate, puid, tc)
+        s.ticket_info = ti
+        res, logs = shoot_retry(s)
+        self.assertEqual((res.success, res.code, len(s.books())), (False, 930, 1))
+        self.assertIn("1102", res.message)
+        self.assertTrue(any("Mốc sân" in m for m in logs))
+
+    def test_view_error_on_retry_still_ticket_infos_and_rebooks(self):
+        s = RetryServer(book_codes=[930], view_error={3: (500, None)})
+        res, _ = shoot_retry(s)
+        self.assertTrue(res.success)
+        n = self.seq(s)
+        b = [i for i, w in enumerate(n) if w.startswith("book ")]
+        self.assertEqual(n[b[1] - 1], "ticket-info 652")
+
+    def test_ticket_info_keeps_failing_on_retry_stops_after_three(self):
+        s = RetryServer(book_codes=[930] * 5, ti_always_fail_after=2)
+        res, logs = shoot_retry(s)
+        self.assertFalse(res.success)
+        self.assertEqual(len(s.books()), 1)
+        self.assertEqual(s.n_ti, 2 + 3)
+        self.assertEqual(res.code, 930)
+
+    def test_two_1321_books_in_a_row_stop(self):
+        s = RetryServer(book_codes=[1321, 1321, 1321, 1321])
+        res, _ = shoot_retry(s)
+        self.assertFalse(res.success)
+        self.assertEqual(len(s.books()), 2)
+
+    def test_non_retryable_book_error_stops(self):
+        s = RetryServer(book_codes=[1102])
+        res, _ = shoot_retry(s)
+        self.assertEqual(len(s.books()), 1)
+        self.assertEqual(res.code, 1102)
+
+    def test_watch_runs_after_final_book_and_never_books(self):
+        s = RetryServer(book_codes=[930])
+        res, logs = shoot_retry(s, watch_until=0.5)
+        self.assertTrue(res.success)
+        n = self.seq(s)
+        last_book = max(i for i, w in enumerate(n) if w.startswith("book "))
+        after = n[last_book + 1:]
+        self.assertTrue(after and all(w.startswith("places") for w in after))
+        self.assertEqual({w for w in after}, {f"places {c}" for c in ALL_COURTS})
+
+
 class RunOneBookNowWiringTests(unittest.IsolatedAsyncioTestCase):
     async def test_gate_deadline_from_config(self):
         seen = {}
@@ -643,6 +815,7 @@ class RunOneBookNowWiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen["book_at_s"], 0.0)
         self.assertIsNone(seen["refresh_at_s"])
         self.assertEqual(seen["gate_deadline_s"], 20.0)
+        self.assertEqual((seen["max_books"], seen["retry_until_s"]), (8, 90.0))   # #016 mặc định: bấm lại
 
 
 if __name__ == "__main__":

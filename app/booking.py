@@ -678,14 +678,20 @@ SINGLE_TI_RETRY_S = 1.0     # ticket-info bị 1321 -> gửi lại sau chừng n
 SINGLE_TI_GRACE_S = 5.0     # tới giờ book mà ticket-info sân trống còn đang bay -> chờ thêm tối đa
 POLL_TIMEOUT_S = 3.0                # một lệnh xem theo dõi chờ tối đa
 POLL_STOP_BEFORE_REFRESH_S = 3.5    # ngừng theo dõi trước lúc xem lại chừng này giây
+# Bấm lại (#016, owner 14/12: "đồng ý, tool làm như tôi"): 930 mà sân còn trống -> xem -> ticket-info -> book.
+SINGLE_RETRY_GAP_S = 1.0            # hai lệnh book cách nhau ít nhất chừng này giây
+SINGLE_RETRY_TI_FAILS = 3           # ticket-info lỗi liên tiếp chừng này lần khi bấm lại -> dừng
+RETRY_BOOK_CODES = (SOLD_OUT_CODE, ABNORMAL_CODE)
 
 
 def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Target", clock, log=None,
                              book_at_s: float = 13.0, refresh_at_s: float | None = None,
                              check_after_book: bool = False, watch_until_s: float = 0.0,
                              poll_before: bool = False, poll_interval_s: float = 1.0,
-                             gate_deadline_s: float | None = None):
-    """Attempt cho `sniper.run`: đi phễu từ T+0 nhưng chỉ gửi ĐÚNG 1 lệnh book, ở T+`book_at_s`.
+                             gate_deadline_s: float | None = None,
+                             max_books: int = 1, retry_until_s: float = 0.0):
+    """Attempt cho `sniper.run`: đi phễu từ T+0, lệnh book đầu ở T+`book_at_s`; `max_books` = 1 thì
+    chỉ gửi ĐÚNG 1 lệnh book (#012–#015), > 1 thì bấm lại như owner bấm tay (#016, xem cuối).
 
     Vì sao: lúc 08:30 mọi lệnh book của tool trong ~12s đầu đều 930, trong đó nhiều lần là 930 giả
     (sân vẫn trống, đặt được sau đó — A12, P-10h ngày 3/12). Owner chỉ muốn một phát, nên phát đó
@@ -716,7 +722,13 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
       Chờ ticket-info (#015): tới mốc book mà sân ưu tiên cao nhất còn trống chưa có ticket-info 200
       thì CHỜ đúng sân đó (không nhảy sang sân sau chỉ vì sân sau xong trước); sân đó hết lượt thì
       sang sân kế. Hạn chót T+`gate_deadline_s` (mặc định mốc book + 5s). `book_at_s=0` = book ngay
-      khi có ticket-info 200."""
+      khi có ticket-info 200.
+      Bấm lại (#016, owner 14/12 "đồng ý, tool làm như tôi"; `max_books` > 1 và `retry_until_s` > 0):
+      lệnh book bị 930/1321 -> xem lại theo thứ tự ưu tiên (bỏ khu đã thấy kín) -> ticket-info sân
+      trống đầu tiên -> book lại, các lệnh book cách nhau ≥ SINGLE_RETRY_GAP_S. Dừng khi đặt được, mọi
+      sân đã chọn KÍN, đủ `max_books` lệnh, quá T+`retry_until_s`, 401/1102, lỗi book khác 930/1321,
+      2 lệnh book 1321 liền nhau, hoặc ticket-info lỗi 3 lần liền. Lệnh xem/ticket-info của phần bấm
+      lại không tính vào ngân sách 3/5 lệnh của phát đầu (places không bị chặn — A4, đo cả 08:30)."""
     def _log(msg: str) -> None:
         if log:
             log(msg)
@@ -736,6 +748,7 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
     area_order = list(dict.fromkeys(c[0] for c in courts))
     refresh = refresh_at_s is not None and 0 < refresh_at_s < book_at_s
     deadline_s = gate_deadline_s if gate_deadline_s is not None else book_at_s + SINGLE_TI_GRACE_S
+    retry = max_books > 1 and retry_until_s > 0
     state = {"free": {}, "gate": {}, "viewed": set(), "booked": None}
 
     def _t() -> str:
@@ -833,9 +846,9 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
         state["bt_ok"] = True
         _log(f"    ↳ [{t}→{_t()}] booking-time: 200")
 
-    async def _ticket(place_id: int, code: str, why: str = "") -> bool:
+    async def _ticket(place_id: int, code: str, why: str = "", budget: bool = True) -> bool:
         opt = _opt(place_id, code)
-        if not opt.place_utility_id or not _can("ticket-info"):
+        if not opt.place_utility_id or (budget and not _can("ticket-info")):
             return False
         t = _t()
         try:
@@ -943,7 +956,49 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                        else "930 thật: sân đã kín ngay sau lệnh book")
             _log(f"    ↳ 🔎 {verdict}")
 
-    async def _watch(code: str, res: AttemptResult) -> None:
+    async def _look(area: str) -> None:
+        """Một lệnh xem của phần bấm lại (ngoài ngân sách phát đầu). Lỗi thường / quá giờ -> giữ kết quả
+        xem cũ; 401/1102 -> ném ApiError để dừng."""
+        sent = clock()
+        state["gate"].clear()                        # A23: lệnh xem đã gửi đi thì coi như mất gate
+        try:
+            ps = await asyncio.wait_for(
+                catalog.places(target.utility_id, KNOWN_CLASSIFY_IDS[area], frame.time_constraint_id,
+                               frame.from_time), timeout=POLL_TIMEOUT_S)
+        except ApiError as e:
+            if _stop(e):
+                raise
+            _log(f"    ↳ [T+{sent:.2f}s→{_t()}] xem lại {area} lỗi: {e.message} (code={e.code}) — dùng kết quả cũ")
+            return
+        except (httpx.HTTPError, asyncio.TimeoutError) as e:
+            _log(f"    ↳ [T+{sent:.2f}s→{_t()}] xem lại {area} không về: {e!r} — dùng kết quả cũ")
+            return
+        _note(ps, sent)
+        state["viewed"].add(area)
+        for p in ps:
+            state["free"][p.code] = not p.is_full
+        seen = ", ".join(p.code + "=" + ("KÍN" if p.is_full else "trống") for p in ps)
+        _log(f"    ↳ [T+{sent:.2f}s→{_t()}] places xem lại {frame.label} {area}: {seen or 'không có sân'}")
+
+    async def _look_again(booked: str):
+        """Sau một lệnh book hỏng: xem lại theo thứ tự ưu tiên, bỏ khu đã thấy kín hết. Trả sân trống
+        đầu tiên, None nếu mọi sân đã chọn kín, AttemptResult nếu phải dừng (401/1102)."""
+        try:
+            for a in area_order:
+                known = [c for _, c in _area_courts(a)]
+                if a in state["viewed"] and not any(state["free"].get(c) for c in known):
+                    continue
+                await _look(a)
+                if state["free"].get(booked) and any(c == booked for c in known):
+                    _log(f"    ↳ 🔎 {booked} vẫn trống sau lệnh book hỏng -> bấm lại")
+                if any(state["free"].get(c) for c in known):
+                    break
+        except ApiError as e:
+            return _stop(e) or AttemptResult(False, f"lỗi: {e.message} (code={e.code})", retryable=False,
+                                             code=e.code)
+        return _first_free()
+
+    async def _watch(code: str, res: AttemptResult, verdict: bool = True) -> None:
         """Sau lệnh book: xem mọi khu tới T+watch_until_s (khu vừa book và khu đã chọn dày hơn)."""
         booked_area = next((a for a, _, c in courts if c == code), area_order[0])
         mine = [booked_area] + [a for a in area_order if a != booked_area]
@@ -952,7 +1007,7 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
         n0 = len(timeline.get(code, []))
         await _poll(cycle[:1], clock() + 0.01)       # lần xem đầu: đúng khu vừa book
         obs = timeline.get(code, [])[n0:]
-        if obs and not res.success and res.code == SOLD_OUT_CODE:
+        if verdict and obs and not res.success and res.code == SOLD_OUT_CODE:
             _log("    ↳ 🔎 " + ("930 thật: sân đã kín ngay sau lệnh book" if obs[0][2]
                                else "930 GIẢ: sân vẫn trống ngay sau lệnh book"))
         if obs:
@@ -1029,15 +1084,66 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                 return state["booked"]
             pid, code = choice
             _can("book")
+            n_books, why_stop, viewed_after = 1, "", False
             t = _t()
+            sent = clock()
             res = await booking.book(_opt(pid, code))
-            _log(f"    ↳ [{t}→{_t()}] BOOK DUY NHẤT {frame.label} · {code}: {res.message}")
+            _log(f"    ↳ [{t}→{_t()}] {'BOOK lần 1' if retry else 'BOOK DUY NHẤT'} {frame.label} · {code}: "
+                 f"{res.message}")
+            # #016: bấm lại như owner bấm tay — xem lại -> ticket-info -> book, tới khi được / sân kín.
+            ti_fails = abnormal = 0
+            while retry and not res.success and res.code in RETRY_BOOK_CODES:
+                abnormal = abnormal + 1 if res.code == ABNORMAL_CODE else 0
+                if abnormal >= 2:
+                    why_stop = "2 lệnh book 1321 liền nhau"
+                elif n_books >= max_books:
+                    why_stop = f"đã gửi đủ {max_books} lệnh book"
+                elif clock() >= retry_until_s:
+                    why_stop = f"quá hạn bấm lại T+{retry_until_s:.0f}s"
+                if why_stop:
+                    break
+                nxt = await _look_again(code)
+                viewed_after = True
+                if isinstance(nxt, AttemptResult):
+                    why_stop = nxt.message
+                    break
+                if nxt is None:
+                    why_stop = "mọi sân đã chọn đều KÍN"
+                    _log(f"    ↳ [{_t()}] mọi sân đã chọn đều KÍN -> dừng bấm lại")
+                    break
+                try:
+                    gated = await _ticket(*nxt, " bấm lại", budget=False)
+                except ApiError as e:                 # 401/1102 giữa lúc bấm lại: dừng, giữ kết quả book
+                    why_stop = _stop(e).message
+                    break
+                if not gated:
+                    ti_fails += 1
+                    if ti_fails >= SINGLE_RETRY_TI_FAILS:
+                        why_stop = f"ticket-info lỗi {ti_fails} lần liền khi bấm lại"
+                        break
+                    await asyncio.sleep(SINGLE_TI_RETRY_S)
+                    continue
+                ti_fails = 0
+                await asyncio.sleep(max(0.0, sent + SINGLE_RETRY_GAP_S - clock()))
+                if clock() >= retry_until_s:
+                    why_stop = f"quá hạn bấm lại T+{retry_until_s:.0f}s"
+                    break
+                pid, code = nxt
+                n_books += 1
+                t = _t()
+                sent = clock()
+                res = await booking.book(_opt(pid, code))
+                _log(f"    ↳ [{t}→{_t()}] BOOK lần {n_books} {frame.label} · {code}: {res.message}")
+            if why_stop:
+                _log(f"    ↳ [{_t()}] dừng bấm lại sau {n_books} lệnh book: {why_stop}")
             code_ = res.code if res.code != 401 else None       # 401 ở lệnh book: không bắn lại
-            state["booked"] = AttemptResult(res.success, res.message, retryable=False, code=code_,
+            msg = res.message if res.success or not retry else \
+                f"{res.message} — đã gửi {n_books} lệnh book, dừng vì {why_stop or 'lỗi không bấm lại được'}"
+            state["booked"] = AttemptResult(res.success, msg, retryable=False, code=code_,
                                             transaction_id=res.transaction_id)
             if watch_until_s > clock():
-                await _watch(code, res)
-            elif check_after_book:
+                await _watch(code, res, verdict=not viewed_after)
+            elif check_after_book and not viewed_after:
                 await _check_after(code, res)
             _timeline_summary()
             return state["booked"]

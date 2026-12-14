@@ -475,6 +475,21 @@ def _login_retry_wait(n: int, until_fire_s: float) -> float:
     return max(3.0, min(wait, until_fire_s - LOGIN_RETRY_NEAR_S))
 
 
+EDGE_BLOCK_RECHECK_S = 20.0    # bị chặn ở tầng Cloudflare/nginx: hỏi lại user/me sau chừng này giây
+
+
+def _edge_blocked(r) -> bool:
+    """Phản hồi KHÔNG phải của app (Cloudflare / nginx chặn hay lỗi): 403/429/5xx mà thân không phải JSON.
+    Token bị hủy thật thì app trả 401 JSON. 7/12 08:27 Cloudflare trả 403 HTML cho mọi lệnh; code cũ
+    coi là token hỏng, bỏ token đang tốt rồi dội 59 lệnh đăng nhập và bỏ phiên."""
+    if r.status_code not in (403, 429) and r.status_code < 500:
+        return False
+    headers = getattr(r, "headers", None) or {}
+    if headers.get("cf-mitigated"):
+        return True
+    return "json" not in (headers.get("content-type") or "").lower()
+
+
 async def _ensure_logged_in(auth: Auth, http: httpx.AsyncClient, log, fire_epoch: float,
                             need_until: float = 0.0) -> bool:
     """Đảm bảo có token MÁY CHỦ còn chấp nhận và còn hạn tới `need_until`; không thì login retry.
@@ -493,6 +508,18 @@ async def _ensure_logged_in(auth: Auth, http: httpx.AsyncClient, log, fire_epoch
         auth.token = tok
         try:
             r = await http.get("/customer/v0/user/me", headers=auth.auth_headers())
+            # Bị chặn ở tầng ngoài (không phải app trả lời): token chưa chắc hỏng -> GIỮ token, không
+            # đăng nhập dồn dập (dễ bị chặn lâu hơn); hỏi lại thưa tới sát giờ bắn rồi vẫn bắn.
+            while _edge_blocked(r):
+                left = fire_epoch - time.time()
+                if left <= 5:
+                    log(f"⚠️ Máy chủ vẫn chặn ở tầng ngoài (HTTP {r.status_code}, không phải app trả lời) tới "
+                        "sát giờ bắn — GIỮ token đang có và vẫn bắn.")
+                    return True
+                log(f"⚠️ Máy chủ chặn ở tầng ngoài (HTTP {r.status_code}, không phải app trả lời) — giữ token, "
+                    f"hỏi lại sau {min(EDGE_BLOCK_RECHECK_S, left - 5):.0f}s.")
+                await asyncio.sleep(min(EDGE_BLOCK_RECHECK_S, left - 5))
+                r = await http.get("/customer/v0/user/me", headers=auth.auth_headers())
             if r.status_code == 200:
                 log("✅ Token còn hiệu lực trên máy chủ.")
                 return True
@@ -727,7 +754,8 @@ async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
 
             def _make_attempt():
                 if cfg.sniper.single_shot:
-                    # Owner: "Chỉ một phát duy nhất" — đúng 1 lệnh book ở T+single_book_at_s (#012).
+                    # #012–#015: một lệnh book; #016 (owner 14/12 "đồng ý, tool làm như tôi"): bị 930 mà
+                    # sân còn trống thì xem lại -> ticket-info -> book lại, tối đa single_max_books lệnh.
                     return make_single_shot_attempt(
                         catalog, booking, target, clock=lambda: server_now(offset) - t0_server, log=log,
                         book_at_s=cfg.sniper.single_book_at_s,
@@ -735,19 +763,24 @@ async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
                         check_after_book=cfg.sniper.single_check_after_book,
                         watch_until_s=cfg.sniper.single_watch_until_s,
                         poll_before=cfg.sniper.single_poll_before,
-                        gate_deadline_s=cfg.sniper.single_gate_deadline_s or None)
+                        gate_deadline_s=cfg.sniper.single_gate_deadline_s or None,
+                        max_books=cfg.sniper.single_max_books,
+                        retry_until_s=cfg.sniper.single_retry_until_s)
                 # attempt tự resolve + đặt ngay tại T-0 (retry xuyên lỗi 1059 tới khi API mở).
                 return make_resolve_book_attempt(catalog, booking, target, log=log,
                                                  book_budget=cfg.sniper.book_budget)
 
             if cfg.sniper.single_shot:
                 rf = cfg.sniper.single_refresh_at_s
-                log(f"🎯 Chế độ MỘT PHÁT: xem sân + ticket-info từ T+0"
+                again = cfg.sniper.single_max_books > 1 and cfg.sniper.single_retry_until_s > 0
+                log(f"🎯 Chế độ {'BẤM LẠI NHƯ TAY' if again else 'MỘT PHÁT'}: xem sân + ticket-info từ T+0"
                     + (f", xem lại lúc T+{rf:.1f}s" if 0 < rf < cfg.sniper.single_book_at_s else "")
-                    + (f", book đúng 1 lần ngay khi ticket-info xong (hạn chót T+"
+                    + (f", book ngay khi ticket-info xong (hạn chót T+"
                        f"{cfg.sniper.single_gate_deadline_s or 5:.0f}s)" if cfg.sniper.single_book_at_s <= 0 else
-                       f", book đúng 1 lần lúc T+{cfg.sniper.single_book_at_s:.1f}s")
-                    + ", không thử lại"
+                       f", book lúc T+{cfg.sniper.single_book_at_s:.1f}s")
+                    + (f"; bị báo hết chỗ mà sân còn trống thì xem lại → ticket-info → book lại, tối đa "
+                       f"{cfg.sniper.single_max_books} lệnh book, tới T+{cfg.sniper.single_retry_until_s:.0f}s"
+                       if again else ", đúng 1 lệnh book, không thử lại")
                     + (", xem lại sân sau lệnh book." if cfg.sniper.single_check_after_book else "."))
                 log(f"   Thứ tự khu: {', '.join(target.area_names or []) or 'bất kỳ'}")
             result = await run(fire_epoch, offset, _make_attempt(), cfg.sniper, log, prewarm=prewarm)
