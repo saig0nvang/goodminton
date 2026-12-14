@@ -88,6 +88,9 @@ Dừng ngay khi 401/1102, hoặc 2 lệnh book 1321 liên tiếp. Sau cùng vẫ
 - Mã lỗi lạ ở lệnh book (vd giới hạn "60s", chưa biết mã): chờ 5s rồi bấm lại, 3 lần liền thì dừng. 403/429/Cloudflare: dừng ngay.
 - `single_fast_rebooks` (mặc định 0 = TẮT, chờ owner quyết): sau một lệnh 930, book lại ngay cùng sân n lần bằng quyền book đang có (A20), không xem lại, rồi mới đi một vòng đủ. Lúc đông một vòng đủ mất 2–6s (ticket-info 3,7–5,7s trước ~T+19) còn một lệnh book ~0,3s.
 - Server thật 14:53 (vắng): 20 vòng xem → ticket-info → book vào sân kín trong 22s — 20 lệnh book đều 930, không 1321, không bị chặn tần suất.
+- Server thật 14:55 (vắng), `single_fast_rebooks=3`: 12 lệnh book trong 12s theo nhịp 1 lệnh đủ phễu + 3 lệnh book lại ngay (cách 1s) — đều 930, không 1321 → quyền book sống qua ít nhất 3 lệnh 930 liền (A20, vắng). Lúc 08:30 chưa đo.
+- Đã cài vps2 14:56 và hẹn lại phát 15/12 08:30 với 30 lệnh / T+180, `single_fast_rebooks=0`. Các lần chạy khô đăng nhập từ laptop làm token trên vps2 bị 401; lần hẹn lại đã đăng nhập mới. Không chạy probe nào nữa trước phát bắn.
+- Chỉ đo được lúc 08:30 (phát 15/12 sẽ ghi vào log): thời gian mỗi vòng lúc đông, có bị chặn tần suất không, có lệnh bấm lại nào được nhận khi sân còn trống không, lệnh book đầu của #015.
 
 **Sửa kèm (lỗi lộ ra 7/12):** `_ensure_logged_in` — 403/429/5xx mà thân không phải JSON (Cloudflare/nginx) không còn bị coi là token hỏng: giữ token, hỏi lại `user/me` mỗi 20s, tới sát giờ bắn vẫn bị chặn thì vẫn bắn bằng token đang có. Chỉ 401 / phản hồi JSON của app mới dẫn tới đăng nhập lại.
 
