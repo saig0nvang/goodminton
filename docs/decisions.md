@@ -64,7 +64,9 @@ Status quyết định: active | under review | replaced by #N
 - [owner] 2026-12-14 (kể lần đặt tay thứ Bảy 12/12): "tôi vào tới bước đặt sân cuối cùng của sân mik, bấm đặt thì báo hết sân, nhưng sau đó trở lại thì chưa có nhãn hết sân, vào đặt thử lại thì vẫn hết sân, tôi lại trở lại và đặt thì lại được"
 - [owner] 2026-12-14 (agent hỏi: cho tool bấm lại khi bị báo hết sân mà sân vẫn trống, tới khi đặt được hoặc sân kín hẳn?): "đồng ý, tool làm như tôi"
 
-**Status:** active — thay ràng buộc "Chỉ một phát duy nhất" (3/12) bằng lời owner 14/12 ở trên.
+- [owner] 2026-12-14 (agent hỏi: hẹn bắn 08:30 sáng mai 15/12 cho ngày chơi 16/12, khung 18:00, Tonkin trước rồi MIK, đặt được thì giữ vé?): "Hẹn sáng mai 15/12 (Recommended)"
+
+**Status:** active — thay ràng buộc "Chỉ một phát duy nhất" (3/12) bằng lời owner 14/12 ở trên. Đã cài vps2 14/12 14:41 và hẹn phát 15/12 08:30 (ngày chơi 16/12).
 **Vì sao:** 930 lúc đông không có nghĩa hết chỗ (5/12: Tonkin trống ≥40s sau 930; 12/12 owner bấm 3 lần cùng sân mới được). Một lệnh/ngày: 0/2 phát đã bắn (4/12, 5/12).
 **Approach:** lệnh book đầu giữ nguyên #015 (book ngay khi ticket-info của sân ưu tiên xong). Nếu 930 (hoặc 1321): lặp tới khi đặt được / mọi sân đã chọn kín / hết `single_max_books` lệnh / quá T+`single_retry_until_s`:
 1. Xem lại theo thứ tự ưu tiên (bỏ khu đã thấy kín) → sân trống đầu tiên. Không còn → dừng.
