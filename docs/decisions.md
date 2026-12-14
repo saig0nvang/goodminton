@@ -76,11 +76,18 @@ Dừng ngay khi 401/1102, hoặc 2 lệnh book 1321 liên tiếp. Sau cùng vẫ
 **Dựa vào giả định:** A21 (book 930 không tính vào giới hạn 3/60s — mới đo lúc VẮNG), A4 mới (places không bị chặn, đo cả 08:30 5/12), giới hạn ticket-info lúc đông chưa rõ (§4i), A24 (xem lại → ticket-info → book qua được; vắng).
 **Kill criteria:** lệnh book lại bị 1321/chặn ngay từ lần 2–3 lúc đông → giới hạn book áp cả cho 930, giảm số lệnh/giãn nhịp. Bị Cloudflare 403 trong lúc lặp → dừng, báo owner. 3 phát liền không lệnh nào được nhận trước khi sân kín → báo owner kèm số liệu.
 
-**Cấu hình:** `single_max_books=8`, `single_retry_until_s=90` (mặc định code; `single_max_books=1` = một lệnh như #012–#015). `SINGLE_RETRY_GAP_S=1,0`. Lệnh xem/ticket-info của phần bấm lại không tính vào ngân sách 3/5 lệnh của phát đầu.
+**Cấu hình:** `single_max_books=30`, `single_retry_until_s=180` (mặc định code, ban đầu 8/90 — xem bổ sung dưới; `single_max_books=1` = một lệnh như #012–#015). `SINGLE_RETRY_GAP_S=1,0`. Lệnh xem/ticket-info của phần bấm lại không tính vào ngân sách 3/5 lệnh của phát đầu.
 **Kiểm (14/12):** 154/154 test (15 test bấm lại, 5 test chặn tầng ngoài; gỡ bước xem lại → 4 test đỏ, gỡ bước ticket-info lại → 8 test đỏ). Server thật giờ vắng, code thật, `.analysis/p_retry_dry.py` (lệnh xem bị sửa để báo một sân KÍN là trống):
 - 14:38 — 15/12 14:00 Tonkin (kín), MIK (trống): book Tonkin **930** → xem lại Tonkin KÍN → xem MIK trống → ticket-info → book lần 2 **đặt được** (txn 5978932, đã hủy). Lệnh book thứ hai gửi 1,55s sau lệnh đầu.
 - 14:40 — Tonkin kín, luôn báo trống: 6 vòng xem → ticket-info → book trong 6,2s, 6 lệnh book đều 930, dừng đúng ở `max_books=6`. Không bị chặn tần suất (A21).
 - CHƯA kiểm lúc 08:30: độ trễ mỗi vòng lúc đông (5/12 ticket-info mất 3,7–5,7s tới ~T+19), giới hạn tần suất lúc đông, và việc 930 lúc đông có phải ngẫu nhiên theo từng lệnh hay không (nếu không, bấm lại cũng không giúp).
+
+**Bổ sung 14/12 chiều (agent, sau khi owner hỏi "còn gì cần test không? còn khả năng nào không?"):**
+- Trần 8 lệnh / T+90 có thể hết TRƯỚC lúc sân còn trống mà đặt được (5/12 Tonkin trống tới T+57+; 3/12 lần duy nhất tool đặt được là T+75,6) → nâng thành trần an toàn `single_max_books=30`, `single_retry_until_s=180`. Điều kiện dừng chính vẫn là "đặt được" hoặc "mọi sân đã chọn kín" — đúng lời owner đã đồng ý.
+- Lệnh book mất kết nối / thân không đọc được (chưa rõ kết quả): trước đây dừng; nay xem lại rồi bấm tiếp (sân còn trống = lệnh đó không được nhận — A24; hạn mức 1 vé/ngày chặn đặt trùng — A8). Kết thúc mà không có vé thì báo "kiểm tra vé trong app".
+- Mã lỗi lạ ở lệnh book (vd giới hạn "60s", chưa biết mã): chờ 5s rồi bấm lại, 3 lần liền thì dừng. 403/429/Cloudflare: dừng ngay.
+- `single_fast_rebooks` (mặc định 0 = TẮT, chờ owner quyết): sau một lệnh 930, book lại ngay cùng sân n lần bằng quyền book đang có (A20), không xem lại, rồi mới đi một vòng đủ. Lúc đông một vòng đủ mất 2–6s (ticket-info 3,7–5,7s trước ~T+19) còn một lệnh book ~0,3s.
+- Server thật 14:53 (vắng): 20 vòng xem → ticket-info → book vào sân kín trong 22s — 20 lệnh book đều 930, không 1321, không bị chặn tần suất.
 
 **Sửa kèm (lỗi lộ ra 7/12):** `_ensure_logged_in` — 403/429/5xx mà thân không phải JSON (Cloudflare/nginx) không còn bị coi là token hỏng: giữ token, hỏi lại `user/me` mỗi 20s, tới sát giờ bắn vẫn bị chặn thì vẫn bắn bằng token đang có. Chỉ 401 / phản hồi JSON của app mới dẫn tới đăng nhập lại.
 

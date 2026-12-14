@@ -28,6 +28,7 @@ class AttemptResult:
     transaction_id: int | str | None = None
     code: int | None = None             # mã lỗi nghiệp vụ của server (vd 930 hết chỗ)
     retry_after: float | None = None    # giây chờ trước phát sau; None = burst_interval_ms
+    unknown: bool = False               # lệnh đã gửi nhưng không rõ server xử thế nào (mất kết nối, thân lạ)
 
 
 class Logger(Protocol):
