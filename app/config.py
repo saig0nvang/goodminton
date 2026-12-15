@@ -192,6 +192,11 @@ class SniperSettings:
     # #017: > 0 = BẤM DỒN chừng này lệnh book/giây vào cùng một sân bằng quyền book đang có, gửi chồng
     # nhau; ngoài cửa sổ single_fast_until_s thì 5s xem lại sân một lần. 0 = tắt (nhịp #016).
     single_burst_rate: float = 0.0
+    # #017 canh sân nhả: "HH:MM" giờ VN, vd "17:29". Phát 08:30 không đặt được thì tới giờ này, cứ
+    # release_watch_period_s giây xem -> ticket-info -> book từng sân đã chọn kể cả khi hiện KÍN (sân vừa
+    # có người hủy còn hiện KÍN ~2 phút nhưng book được, A31). Đặt được thì GIỮ vé. "" = tắt.
+    release_watch_until: str = ""
+    release_watch_period_s: float = 30.0
     late_retry_after_s: float = 61.0
     # True = lúc bắn GỌI booking-time + places LIVE để lấy đúng timeConstraintId/placeId +
     # trạng thái trống THẬT từ server rồi mới POST (giống app). False = đút mã cứng (0 API,

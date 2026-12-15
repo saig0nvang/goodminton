@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import client as client_mod
 from .auth import Auth, LoginError
-from .booking import Booking, late_retry, make_resolve_book_attempt, make_single_shot_attempt
+from .booking import Booking, late_retry, make_resolve_book_attempt, make_single_shot_attempt, watch_released
 from .booking_tokens import AndroidBookingTokens, BookingTokenError
 from .catalog import QUOTA_EXCEEDED_CODE, ApiError, Catalog
 from .config import (
@@ -668,6 +668,59 @@ async def _late_waves(catalog: Catalog, booking: Booking, target: Target, settin
     return result
 
 
+RELEASE_RELOGIN_WAIT_S = 600.0   # canh sân nhả bị 401 (owner mở app): chờ chừng này rồi mới đăng nhập lại
+RELEASE_RELOGIN_MAX = 8          # tối đa chừng này lần đăng nhập lại mỗi ngày
+
+
+def _release_until_epoch(hhmm: str, now: float | None = None) -> float | None:
+    """ "HH:MM" giờ VN của HÔM NAY -> epoch; None nếu trống/sai định dạng."""
+    try:
+        hh, mm = (int(x) for x in hhmm.strip().split(":"))
+        day = datetime.fromtimestamp(time.time() if now is None else now, tz=VN_TZ)
+        return day.replace(hour=hh, minute=mm, second=0, microsecond=0).timestamp()
+    except (ValueError, AttributeError):
+        return None
+
+
+def _release_watch_wanted(cfg: AppConfig, result: AttemptResult) -> bool:
+    """Canh sân nhả chỉ chạy khi phát 08:30 không đặt được vì lý do bình thường (không phải 401/1102/bị chặn)."""
+    until = _release_until_epoch(cfg.sniper.release_watch_until)
+    if until is None or time.time() >= until or result.success:
+        return False
+    return result.code not in (401, QUOTA_EXCEEDED_CODE) and "chặn" not in result.message \
+        and "Cloudflare" not in result.message
+
+
+async def _release_watch(cfg: AppConfig, target: Target, catalog: Catalog, booking: Booking, auth: Auth,
+                         http: httpx.AsyncClient, log, first: AttemptResult) -> AttemptResult:
+    """#017: sau phát 08:30 hỏng, canh sân nhả tới `release_watch_until`. Bị 401 (đăng nhập nơi khác) thì chờ
+    10 phút rồi đăng nhập lại, tối đa RELEASE_RELOGIN_MAX lần."""
+    until = _release_until_epoch(cfg.sniper.release_watch_until)
+    period = max(5.0, cfg.sniper.release_watch_period_s)
+    log(f"👀 Canh sân nhả tới {cfg.sniper.release_watch_until}: mỗi {period:.0f}s xem → ticket-info → book từng sân "
+        f"đã chọn, kể cả khi hiện KÍN. Đặt được thì GIỮ vé.")
+    relog = 0
+    while True:
+        r = await watch_released(catalog, booking, target, until, period, log=log)
+        if r.success:
+            log(f"✅ ĐẶT ĐƯỢC sân nhả: {r.message}")
+            _store_result("success", r.message, target, r.transaction_id)
+            return r
+        if r.code == 401 and relog < RELEASE_RELOGIN_MAX and time.time() + RELEASE_RELOGIN_WAIT_S < until - 60:
+            relog += 1
+            log(f"⚠️ Phiên bị đá (đăng nhập nơi khác) -> chờ {RELEASE_RELOGIN_WAIT_S / 60:.0f} phút rồi đăng nhập "
+                f"lại ({relog}/{RELEASE_RELOGIN_MAX}).")
+            await asyncio.sleep(RELEASE_RELOGIN_WAIT_S)
+            auth.token = None
+            _saved_token["token"] = None
+            if await _ensure_logged_in(auth, http, log, time.time()):
+                continue
+            r = AttemptResult(False, "không đăng nhập lại được khi canh sân nhả", retryable=False)
+        log(f"⏹ Dừng canh sân nhả: {r.message}")
+        _store_result("failed", f"{first.message} · {r.message}", target)
+        return r
+
+
 async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
     """Bắn cho MỘT ngày chơi. Lỗi của ngày này được ghi lại, không làm dừng cả hàng đợi."""
     import time
@@ -803,6 +856,8 @@ async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
             if not cfg.sniper.single_shot and not result.success and result.code not in (401, QUOTA_EXCEEDED_CODE):
                 result = await _late_waves(catalog, booking, target, cfg.sniper, log, result)
             _store_result("success" if result.success else "failed", result.message, target, result.transaction_id)
+            if _release_watch_wanted(cfg, result):
+                await _release_watch(cfg, target, catalog, booking, auth, http, log, result)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001

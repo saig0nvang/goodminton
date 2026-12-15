@@ -675,6 +675,93 @@ async def late_retry(catalog: "Catalog", booking: "Booking", target: "Target",
 
 
 # Một phát book duy nhất (docs/decisions.md #012, owner: "Chỉ một phát duy nhất").
+RELEASE_ERRS_MAX = 10        # canh sân nhả: chừng này vòng lỗi liền -> dừng
+RELEASE_LOG_EVERY = 20       # vòng không có gì đổi thì chừng này vòng mới ghi một dòng
+
+
+async def watch_released(catalog: "Catalog", booking: "Booking", target: "Target", until_epoch: float,
+                         period_s: float = 30.0, log=None, now=time.time, sleep=asyncio.sleep) -> AttemptResult:
+    """Canh sân nhả sau phát 08:30 (docs/decisions.md #017, A31). Sân có người hủy còn hiện KÍN trong `places`
+    chừng 2 phút nhưng book qua API thì được ngay -> mỗi `period_s` giây, với từng khung giờ đã chọn: xem
+    mọi khu đã chọn, rồi từng sân theo thứ tự ưu tiên: ticket-info -> book MÙ, kể cả khi sân hiện KÍN.
+    930 = chưa ai nhả. Mọi lệnh xem đi trước mọi ticket-info (xem làm mất quyền book, A23).
+
+    Dừng: đặt được (giữ vé); 401 (phiên bị đá — nơi gọi quyết định đăng nhập lại); 1102; máy chủ chặn
+    (403/429); `RELEASE_ERRS_MAX` vòng lỗi liền; hết giờ `until_epoch`. Chỉ chạy khi khu và khung giờ có ID cố định."""
+    def _log(msg: str) -> None:
+        if log:
+            log(msg)
+
+    areas = [a.lower() for a in (target.area_names or [])]
+    frames = [(h, slot_frame_guess(target.date, h)) for h in (target.want_hours or [])]
+    if not areas or any(a not in KNOWN_CLASSIFY_IDS for a in areas) or not frames or any(f is None for _, f in frames):
+        return AttemptResult(False, "canh sân nhả: cần chọn khu và khung giờ đã biết ID", retryable=False)
+    bdate = booking_date_ms(target.date)
+    n = errs = 0
+    last = None
+    while now() < until_epoch:
+        t0 = now()
+        n += 1
+        seen: dict[str, str] = {}
+        out: dict[str, object] = {}
+        try:
+            for hour, fr in frames:
+                courts = []
+                for a in areas:
+                    ps = await catalog.places(target.utility_id, KNOWN_CLASSIFY_IDS[a], fr.time_constraint_id,
+                                              fr.from_time)
+                    if target.court_codes:
+                        ps = sorted((p for p in ps if court_rank(p.code, target.court_codes) is not None),
+                                    key=lambda p: court_rank(p.code, target.court_codes))
+                    for p in ps:
+                        seen[f"{hour} {p.code[-4:]}"] = "KÍN" if p.is_full else "trống"
+                    courts += ps
+                for p in courts:
+                    key = f"{hour} {p.code[-4:]}"
+                    opt = BookingOption(booking_date_ms=bdate, place_id=p.place_id,
+                                        time_constraint_id=fr.time_constraint_id, utility_id=target.utility_id,
+                                        label=f"{fr.label} · {p.code or p.name}", place_utility_id=p.place_utility_id)
+                    await catalog.ticket_info(bdate, p.place_utility_id, fr.time_constraint_id)
+                    r = await booking.book(opt)
+                    out[key] = "OK" if r.success else (r.code if r.code is not None else "?")
+                    if r.success:
+                        _log(f"🎉 Canh sân nhả vòng {n}: {r.message} (lúc xem sân hiện {seen.get(key)}) — GIỮ VÉ")
+                        return r
+                    if r.code in (401, QUOTA_EXCEEDED_CODE):
+                        _log(f"🛑 Canh sân nhả vòng {n}: {r.message}")
+                        return r
+                    if r.code is None and not r.unknown:      # máy chủ chặn (403/429/Cloudflare)
+                        _log(f"🛑 Canh sân nhả vòng {n}: {r.message}")
+                        return AttemptResult(False, r.message, retryable=False)
+                    if r.code != SOLD_OUT_CODE:
+                        raise ApiError(200, r.code, r.message)   # 1321, mã lạ, không rõ kết quả: tính một vòng lỗi
+            errs = 0
+            cur = (tuple(sorted(seen.items())), tuple(sorted((k, str(v)) for k, v in out.items())))
+            if cur != last or n % RELEASE_LOG_EVERY == 1:
+                _log(f"   canh sân nhả vòng {n}: xem {seen} · book {out}")
+                last = cur
+        except ApiError as e:
+            if e.status == 401:
+                _log(f"🛑 Canh sân nhả vòng {n}: token bị hủy (401)")
+                return AttemptResult(False, "token bị hủy/hết hạn (401) khi canh sân nhả", retryable=False, code=401)
+            if e.code == QUOTA_EXCEEDED_CODE:
+                _log(f"🛑 Canh sân nhả vòng {n}: hết hạn mức (1102)")
+                return AttemptResult(False, "hết hạn mức ngày này (1102) — đã có vé, kiểm tra trong app Vinhomes",
+                                     retryable=False, code=e.code)
+            if e.status in (403, 429):
+                _log(f"🛑 Canh sân nhả vòng {n}: máy chủ chặn (HTTP {e.status})")
+                return AttemptResult(False, f"máy chủ chặn yêu cầu (HTTP {e.status}) khi canh sân nhả", retryable=False)
+            errs += 1
+            _log(f"   canh sân nhả vòng {n}: lỗi {e.message} (code={e.code}) · book {out}")
+        except httpx.HTTPError as e:
+            errs += 1
+            _log(f"   canh sân nhả vòng {n}: mất kết nối {e!r}")
+        if errs >= RELEASE_ERRS_MAX:
+            return AttemptResult(False, f"canh sân nhả: lỗi {errs} vòng liền, dừng", retryable=False)
+        await sleep(max(1.0, period_s - (now() - t0)))
+    return AttemptResult(False, f"canh sân nhả: hết giờ sau {n} vòng, không có sân nào nhả", retryable=False)
+
+
 SINGLE_TI_RETRY_S = 1.0     # ticket-info bị 1321 -> gửi lại sau chừng này giây (trong ngân sách 5/60s)
 SINGLE_TI_GRACE_S = 5.0     # tới giờ book mà ticket-info sân trống còn đang bay -> chờ thêm tối đa
 POLL_TIMEOUT_S = 3.0                # một lệnh xem theo dõi chờ tối đa
