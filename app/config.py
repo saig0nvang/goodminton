@@ -189,6 +189,9 @@ class SniperSettings:
     # > 0 (và single_fast_rebooks > 0): trước T+single_fast_until_s chỉ book lại ngay, không xem lại
     # (đoạn nghẽn đầu phiên một vòng xem -> ticket-info mất 5–8s: 5/12). Hết cửa sổ: xem lại rồi về nhịp thường.
     single_fast_until_s: float = 0.0
+    # #017: > 0 = BẤM DỒN chừng này lệnh book/giây vào cùng một sân bằng quyền book đang có, gửi chồng
+    # nhau; ngoài cửa sổ single_fast_until_s thì 5s xem lại sân một lần. 0 = tắt (nhịp #016).
+    single_burst_rate: float = 0.0
     late_retry_after_s: float = 61.0
     # True = lúc bắn GỌI booking-time + places LIVE để lấy đúng timeConstraintId/placeId +
     # trạng thái trống THẬT từ server rồi mới POST (giống app). False = đút mã cứng (0 API,

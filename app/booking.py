@@ -684,6 +684,10 @@ SINGLE_RETRY_GAP_S = 1.0            # hai lệnh book cách nhau ít nhất ch�
 SINGLE_RETRY_TI_FAILS = 3           # ticket-info lỗi liên tiếp chừng này lần khi bấm lại -> dừng
 SINGLE_RETRY_OTHER_WAIT_S = 5.0     # lệnh book bị mã lỗi lạ (vd giới hạn "60s") -> chờ rồi bấm lại
 SINGLE_RETRY_OTHER_MAX = 3          # mã lỗi lạ liên tiếp chừng này lần -> dừng
+SINGLE_BURST_CHECK_S = 5.0          # bấm dồn (#017), ngoài cửa sổ đầu: chừng này giây xem lại sân một lần
+SINGLE_BURST_DRAIN_S = 3.0          # thôi bắn rồi vẫn chờ các lệnh book đang bay chừng này giây
+SINGLE_BURST_ABNORMAL = 5           # chừng này lệnh 1321 liền (gửi SAU ticket-info gần nhất) -> ticket-info lại
+SINGLE_BURST_REGATES = 3            # ticket-info lại chừng này lần mà vẫn 1321 -> dừng
 SINGLE_FAST_MIN_CYCLE_S = 1.5       # vòng xem -> ticket-info nhanh hơn mức này thì khỏi book lại ngay (ngoài cửa sổ đầu)
 RETRY_BOOK_CODES = (SOLD_OUT_CODE, ABNORMAL_CODE)
 
@@ -694,7 +698,7 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                              poll_before: bool = False, poll_interval_s: float = 1.0,
                              gate_deadline_s: float | None = None,
                              max_books: int = 1, retry_until_s: float = 0.0, fast_rebooks: int = 0,
-                             fast_until_s: float = 0.0):
+                             fast_until_s: float = 0.0, burst_rate: float = 0.0):
     """Attempt cho `sniper.run`: đi phễu từ T+0, lệnh book đầu ở T+`book_at_s`; `max_books` = 1 thì
     chỉ gửi ĐÚNG 1 lệnh book (#012–#015), > 1 thì bấm lại như owner bấm tay (#016, xem cuối).
 
@@ -744,7 +748,14 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
       ticket-info mất 5–8s (5/12), đúng khoảng T+11…18 mà owner hay đặt được bằng tay; lệnh book đầu tiên
       sau mốc đi một vòng đủ rồi về nhịp thường. Ngoài cửa sổ đó chỉ book lại ngay khi vòng xem ->
       ticket-info vừa rồi mất hơn SINGLE_FAST_MIN_CYCLE_S (vòng nhanh thì đi vòng đủ: không thưa hơn mà
-      lệnh nào cũng có ticket-info mới). Lệnh book lại ngay bị 1321 thì tắt hết cho tới cuối phiên."""
+      lệnh nào cũng có ticket-info mới). Lệnh book lại ngay bị 1321 thì tắt hết cho tới cuối phiên.
+      Bấm dồn (#017, `burst_rate` = lệnh book/giây > 0; thay cho hai kiểu trên): sau lệnh book đầu bị từ
+      chối, bắn `burst_rate` lệnh book/giây vào CÙNG một sân bằng quyền book đang có, không chờ lệnh
+      trước về (A30: gửi chồng không bị chặn, không 1321 — đo lúc vắng; cùng một sân nên không thể ra
+      hai vé). Không xem lại trước T+`fast_until_s`; sau đó cứ SINGLE_BURST_CHECK_S giây ngừng bắn, xem
+      lại theo thứ tự ưu tiên -> ticket-info sân trống đầu tiên -> bắn tiếp (lệnh xem làm mất quyền
+      book — A23/A29). Dừng: đặt được, mọi sân đã chọn kín, đủ `max_books`, quá T+`retry_until_s`,
+      401/1102, máy chủ chặn, mã lạ lặp lại, 1321 lặp lại sau khi đã ticket-info lại."""
     def _log(msg: str) -> None:
         if log:
             log(msg)
@@ -1014,6 +1025,150 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
                                              code=e.code)
         return _first_free()
 
+    async def _burst(pid: int, code: str, first: AttemptResult, n_books: int):
+        """#017. Trả (kết quả cuối, số lệnh book, lý do dừng, sân cuối, đã xem lại chưa, có lệnh chưa rõ kết quả)."""
+        q: asyncio.Queue = asyncio.Queue()
+        flying: set = set()
+        st = {"win": None, "why": "", "unknown": False, "abnormal": 0, "strange": 0, "last": first,
+              "gate_at": clock(), "n930": 0, "out": 0}
+
+        async def fire(k: int, pid_: int, code_: str) -> None:
+            t0 = clock()
+            try:
+                r = await booking.book(_opt(pid_, code_))
+            except Exception as e:  # noqa: BLE001 — một lệnh hỏng không được làm sập cả loạt
+                r = AttemptResult(False, f"lỗi khi gửi lệnh book: {e!r}", retryable=False, unknown=True)
+            q.put_nowait((k, code_, t0, clock(), r))
+
+        def handle(item) -> None:
+            k, c, t0, t1, r = item
+            st["out"] -= 1
+            if r.success:
+                _log(f"    ↳ [T+{t0:.2f}s→T+{t1:.2f}s] BOOK lần {k} {c}: {r.message}")
+                st["win"] = st["win"] or (r, c)
+                return
+            st["last"] = r
+            st["unknown"] = st["unknown"] or r.unknown
+            if r.code == SOLD_OUT_CODE:
+                st["n930"] += 1
+                st["abnormal"] = st["strange"] = 0
+                _log(f"    ↳ [T+{t0:.2f}s→T+{t1:.2f}s] BOOK lần {k} {c}: 930")
+                return
+            _log(f"    ↳ [T+{t0:.2f}s→T+{t1:.2f}s] BOOK lần {k} {c}: {r.message}")
+            if r.code == ABNORMAL_CODE:
+                if t0 >= st["gate_at"]:               # gửi sau ticket-info gần nhất mà vẫn 1321
+                    st["abnormal"] += 1
+            elif r.code == 401:
+                st["why"] = st["why"] or "token bị hủy (401)"
+            elif r.code == QUOTA_EXCEEDED_CODE:
+                st["why"] = st["why"] or "hết hạn mức hôm nay (1102)"
+            elif r.code is None and not r.unknown:
+                st["why"] = st["why"] or "máy chủ chặn lệnh book"
+            elif r.code is not None:
+                st["strange"] += 1
+
+        period = 1.0 / burst_rate
+        next_fire = clock()
+        next_check = max(fast_until_s, clock() + SINGLE_BURST_CHECK_S)
+        ti_fails = regates = pauses = 0
+        viewed = False
+        _log(f"    ↳ [{_t()}] BẤM DỒN {burst_rate:g} lệnh book/giây vào {code}"
+             + (f", không xem lại trước T+{fast_until_s:.0f}s" if clock() < fast_until_s else ""))
+        while True:
+            while not q.empty():
+                handle(q.get_nowait())
+            if st["win"] or st["why"]:
+                break
+            now = clock()
+            if n_books >= max_books:
+                st["why"] = f"đã gửi đủ {max_books} lệnh book"
+                break
+            if now >= retry_until_s:
+                st["why"] = f"quá hạn bấm lại T+{retry_until_s:.0f}s"
+                break
+            if st["strange"] >= SINGLE_RETRY_OTHER_MAX:
+                pauses += 1
+                if pauses > SINGLE_RETRY_OTHER_MAX:
+                    st["why"] = f"mã lỗi lạ lặp lại (code={st['last'].code})"
+                    break
+                _log(f"    ↳ [{_t()}] {st['strange']} lệnh book liền bị mã lỗi lạ code={st['last'].code} -> "
+                     f"ngừng {SINGLE_RETRY_OTHER_WAIT_S:.0f}s rồi bắn tiếp")
+                await asyncio.sleep(SINGLE_RETRY_OTHER_WAIT_S)
+                st["strange"], next_fire = 0, clock()
+                continue
+            regate = st["abnormal"] >= SINGLE_BURST_ABNORMAL
+            if regate or now >= next_check:
+                if regate and now < next_check:
+                    regates += 1
+                    if regates > SINGLE_BURST_REGATES:
+                        st["why"] = f"lệnh book vẫn 1321 sau {SINGLE_BURST_REGATES} lần ticket-info lại"
+                        break
+                    _log(f"    ↳ [{_t()}] {st['abnormal']} lệnh book liền bị 1321 -> ticket-info lại {code}")
+                    nxt = (pid, code)
+                else:
+                    nxt = await _look_again(code)
+                    viewed = True
+                    if isinstance(nxt, AttemptResult):
+                        st["why"] = nxt.message
+                        break
+                    if nxt is None:
+                        st["why"] = "mọi sân đã chọn đều KÍN"
+                        _log(f"    ↳ [{_t()}] mọi sân đã chọn đều KÍN -> dừng bấm dồn")
+                        break
+                try:
+                    gated = await _ticket(*nxt, " bấm dồn", budget=False)
+                except ApiError as e:
+                    stop = _stop(e)
+                    st["why"] = stop.message if stop else f"ticket-info lỗi (code={e.code})"
+                    break
+                if not gated:
+                    ti_fails += 1
+                    if ti_fails >= SINGLE_RETRY_TI_FAILS:
+                        st["why"] = f"ticket-info lỗi {ti_fails} lần liền khi bấm dồn"
+                        break
+                    await asyncio.sleep(SINGLE_TI_RETRY_S)
+                    continue
+                ti_fails, st["abnormal"] = 0, 0
+                if nxt[1] != code:
+                    _log(f"    ↳ [{_t()}] chuyển sang bấm dồn {nxt[1]}")
+                    regates = 0
+                pid, code = nxt
+                st["gate_at"] = clock()
+                next_check = max(fast_until_s, clock() + SINGLE_BURST_CHECK_S)
+                next_fire = clock()
+                continue
+            if now < next_fire:
+                try:
+                    handle(await asyncio.wait_for(q.get(), timeout=next_fire - now))
+                except asyncio.TimeoutError:
+                    pass
+                continue
+            n_books += 1
+            st["out"] += 1
+            task = asyncio.ensure_future(fire(n_books, pid, code))
+            flying.add(task)
+            task.add_done_callback(flying.discard)
+            next_fire = max(next_fire + period, clock() - period)
+        # Lệnh đang bay có thể là lệnh được nhận: chờ chúng về rồi mới kết luận.
+        deadline = clock() + SINGLE_BURST_DRAIN_S
+        while not st["win"] and st["out"] > 0 and clock() < deadline:
+            try:
+                handle(await asyncio.wait_for(q.get(), timeout=max(0.01, deadline - clock())))
+            except asyncio.TimeoutError:
+                break
+        while not q.empty():
+            handle(q.get_nowait())
+        if st["out"] > 0 and not st["win"]:
+            st["unknown"] = True                      # còn lệnh chưa về sau hạn chờ
+            _log(f"    ↳ [{_t()}] còn {st['out']} lệnh book chưa về sau {SINGLE_BURST_DRAIN_S:.0f}s")
+        for task in list(flying):
+            task.cancel()
+        _log(f"    ↳ [{_t()}] bấm dồn: {n_books} lệnh book, {st['n930']} lệnh 930")
+        if st["win"]:
+            r, c = st["win"]
+            return r, n_books, "", c, viewed, st["unknown"]
+        return st["last"], n_books, st["why"] or "không rõ", code, viewed, st["unknown"]
+
     async def _watch(code: str, res: AttemptResult, verdict: bool = True) -> None:
         """Sau lệnh book: xem mọi khu tới T+watch_until_s (khu vừa book và khu đã chọn dày hơn)."""
         booked_area = next((a for a, _, c in courts if c == code), area_order[0])
@@ -1132,6 +1287,9 @@ def make_single_shot_attempt(catalog: "Catalog", booking: "Booking", target: "Ta
             if retry and not res.success:
                 why_stop = _judge(res)
             pause = cnt["other"] > 0
+            if burst_rate > 0 and retry and not res.success and not why_stop:
+                res, n_books, why_stop, code, viewed_after, unk = await _burst(pid, code, res, n_books)
+                had_unknown = had_unknown or unk
             while retry and not res.success and not why_stop:
                 if n_books >= max_books:
                     why_stop = f"đã gửi đủ {max_books} lệnh book"

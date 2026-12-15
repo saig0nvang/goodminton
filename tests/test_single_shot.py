@@ -625,7 +625,8 @@ class RetryServer(SlowTicketServer):
         return AttemptResult(True, f"ĐẶT ĐƯỢC {opt.label}", transaction_id=99)
 
 
-def shoot_retry(server, max_books=5, until=1.0, watch_until=0.0, gap=0.02, fast=0, fast_until=0.0, min_cycle=0.0):
+def shoot_retry(server, max_books=5, until=1.0, watch_until=0.0, gap=0.02, fast=0, fast_until=0.0, min_cycle=0.0,
+                burst=0.0, check=0.3, drain=0.3):
     logs = []
 
     async def go():
@@ -633,11 +634,13 @@ def shoot_retry(server, max_books=5, until=1.0, watch_until=0.0, gap=0.02, fast=
                                       book_at_s=0.0, refresh_at_s=None, check_after_book=True,
                                       gate_deadline_s=0.6, watch_until_s=watch_until, poll_interval_s=0.02,
                                       max_books=max_books, retry_until_s=until, fast_rebooks=fast,
-                                      fast_until_s=fast_until)
+                                      fast_until_s=fast_until, burst_rate=burst)
         return await fn(1)
     with patch.object(booking_mod, "SINGLE_TI_RETRY_S", 0.02), patch.object(booking_mod, "SINGLE_TI_GRACE_S", 0.2), \
             patch.object(booking_mod, "SINGLE_RETRY_GAP_S", gap), \
             patch.object(booking_mod, "SINGLE_FAST_MIN_CYCLE_S", min_cycle), \
+            patch.object(booking_mod, "SINGLE_BURST_CHECK_S", check), \
+            patch.object(booking_mod, "SINGLE_BURST_DRAIN_S", drain), \
             patch.object(booking_mod, "SINGLE_RETRY_OTHER_WAIT_S", 0.05):
         return asyncio.run(go()), logs
 
@@ -951,6 +954,159 @@ class RetryTests(unittest.TestCase):
         self.assertEqual({w for w in after}, {f"places {c}" for c in ALL_COURTS})
 
 
+PUID_AREA = {puid: cid for cid, (_, puid, _) in COURTS.items()}
+
+
+class BurstServer(RetryServer):
+    """Sân còn trống nhưng trước `accept_at` mọi lệnh book đều 930 (kiểu 08:30); lệnh đầu tiên GỬI sau mốc đó
+    vào sân còn trống thì được nhận và sân thành KÍN. `drop_gate_at` = mốc server tự làm mất quyền book."""
+
+    def __init__(self, accept_at=1e9, drop_gate_at=None, block_at=None, **kw):
+        super().__init__(**kw)
+        self.accept_at, self.drop_gate_at, self.block_at = accept_at, drop_gate_at, block_at
+        self.tickets = []
+
+    async def book(self, opt):
+        sent = self.clock()
+        self._rec(f"book {opt.label[-4:]}")
+        if self.drop_gate_at is not None and sent >= self.drop_gate_at:
+            self.gate.clear()
+            self.drop_gate_at = None
+        gated = opt.place_utility_id in self.gate
+        await asyncio.sleep(self.book_delay)
+        if self.block_at is not None and sent >= self.block_at:
+            return AttemptResult(False, "máy chủ chặn yêu cầu (HTTP 403), dừng phiên", retryable=False)
+        if not gated:
+            return AttemptResult(False, "thao tác bất thường (code=1321)", retryable=True, code=1321)
+        area = PUID_AREA[opt.place_utility_id]
+        taken = area in self.full or self.clock() >= self.taken_at.get(area, 1e9)
+        if self.tickets:
+            return AttemptResult(False, "hết hạn mức (code=1102)", retryable=False, code=1102)
+        if taken or sent < self.accept_at:
+            return AttemptResult(False, "hết chỗ (code=930)", retryable=True, code=930)
+        self.tickets.append(opt.label[-4:])
+        self.full.add(area)
+        return AttemptResult(True, f"ĐẶT ĐƯỢC {opt.label}", transaction_id=77)
+
+
+class BurstTests(unittest.TestCase):
+    """#017: bấm dồn nhiều lệnh book/giây vào cùng một sân, không chờ lệnh trước về."""
+
+    def seq(self, s):
+        return [w for _, w in s.calls]
+
+    def test_burst_wins_right_after_server_starts_accepting(self):
+        s = BurstServer(accept_at=0.5, book_delay=0.05)
+        res, logs = shoot_retry(s, max_books=500, until=3.0, burst=50, fast_until=5.0)
+        self.assertTrue(res.success)
+        self.assertEqual(s.tickets, ["CL06"])
+        t = [x for x, _ in s.books()]
+        won = min(x for x in t if x >= 0.5)
+        self.assertLess(won - 0.5, 0.06)                              # lệnh trúng gửi ≤ ~3 nhịp sau khi server mở
+        self.assertGreater(len([x for x in t if x < 0.5]), 12)       # trước đó bắn dày, chồng nhau (mỗi lệnh 0,05s)
+
+    def test_burst_sends_no_view_before_the_early_window_ends(self):
+        s = BurstServer(accept_at=0.4, book_delay=0.03)
+        shoot_retry(s, max_books=500, until=3.0, burst=50, fast_until=5.0, check=0.05)
+        n = self.seq(s)
+        first = next(i for i, w in enumerate(n) if w.startswith("book "))
+        self.assertTrue(all(w.startswith("book ") for w in n[first:] if not w.startswith("places")) and
+                        not any(w == "places 131" for w in n[first:n.index("book CL06", first) + 15]))
+
+    def test_burst_checks_court_periodically_then_keeps_firing(self):
+        s = BurstServer(accept_at=0.9, book_delay=0.02)
+        res, _ = shoot_retry(s, max_books=500, until=3.0, burst=40, check=0.2)
+        self.assertTrue(res.success)
+        n = self.seq(s)
+        first = next(i for i, w in enumerate(n) if w.startswith("book "))
+        checks = [i for i in range(first, len(n) - 1) if n[i] == "places 131" and n[i + 1] == "ticket-info 652"]
+        self.assertGreaterEqual(len(checks), 3)                       # ~0,2s xem lại một lần, lệnh xem luôn kèm ticket-info
+        self.assertTrue(n[checks[0] + 2].startswith("book "))
+
+    def test_burst_moves_to_next_court_when_priority_court_is_taken(self):
+        s = BurstServer(accept_at=0.6, book_delay=0.02, taken_at={131: 0.25})
+        res, logs = shoot_retry(s, max_books=500, until=3.0, burst=40, check=0.15)
+        self.assertTrue(res.success)
+        self.assertEqual(s.tickets, ["CL05"])
+        self.assertTrue(any("chuyển sang bấm dồn VHSMC_CL05" in m for m in logs))
+
+    def test_burst_stops_when_all_courts_full(self):
+        s = BurstServer(book_delay=0.02, taken_at={131: 0.2, 262: 0.2})
+        res, _ = shoot_retry(s, max_books=500, until=3.0, burst=40, check=0.15)
+        self.assertFalse(res.success)
+        self.assertIn("mọi sân đã chọn đều KÍN", res.message)
+        self.assertEqual(s.tickets, [])
+
+    def test_burst_respects_max_books_and_time_limit(self):
+        s = BurstServer(book_delay=0.02)
+        res, _ = shoot_retry(s, max_books=30, until=3.0, burst=100, fast_until=5.0)
+        self.assertEqual(len(s.books()), 30)
+        self.assertIn("đã gửi đủ 30 lệnh book", res.message)
+        s = BurstServer(book_delay=0.02)
+        res, _ = shoot_retry(s, max_books=5000, until=0.4, burst=50, fast_until=5.0)
+        self.assertIn("quá hạn bấm lại", res.message)
+        self.assertLessEqual(max(x for x, _ in s.books()), 0.4 + 0.05)
+
+    def test_burst_stops_at_once_when_server_blocks(self):
+        s = BurstServer(book_delay=0.02, block_at=0.3)
+        res, _ = shoot_retry(s, max_books=5000, until=3.0, burst=50, fast_until=5.0)
+        self.assertFalse(res.success)
+        self.assertIn("máy chủ chặn", res.message)
+        self.assertLess(max(x for x, _ in s.books()), 0.3 + 0.1)      # chỉ còn các lệnh đã bắn trước khi biết bị chặn
+
+    def test_burst_catches_a_win_that_returns_after_firing_stopped(self):
+        s = BurstServer(accept_at=0.0, book_delay=0.25)               # lệnh được nhận về chậm hơn cả lúc hết trần
+        s.book_codes = []
+        orig = s.book
+
+        async def book(opt):                                          # lệnh đầu (ngoài loạt bấm dồn) 930 ngay
+            if not s.books():
+                s._rec(f"book {opt.label[-4:]}")
+                return AttemptResult(False, "hết chỗ (code=930)", retryable=True, code=930)
+            return await orig(opt)
+        s.book = book
+        res, _ = shoot_retry(s, max_books=4, until=3.0, burst=100, fast_until=5.0, drain=1.0)
+        self.assertTrue(res.success)
+        self.assertEqual(s.tickets, ["CL06"])                          # các lệnh bay cùng lúc không ra vé thứ hai
+
+    def test_burst_regates_without_view_after_repeated_1321(self):
+        s = BurstServer(accept_at=0.8, book_delay=0.02, drop_gate_at=0.3)
+        res, logs = shoot_retry(s, max_books=500, until=3.0, burst=40, fast_until=5.0)
+        self.assertTrue(res.success)
+        n = self.seq(s)
+        first = next(i for i, w in enumerate(n) if w.startswith("book "))
+        last = max(i for i, w in enumerate(n) if w.startswith("book "))
+        self.assertEqual(n[first:last].count("ticket-info 652"), 1)    # đúng một lần ticket-info lại
+        self.assertNotIn("places 131", n[first:last])                  # không cần xem lại trước khi bắn tiếp (A29)
+        self.assertTrue(any("bị 1321 -> ticket-info lại" in m for m in logs))
+
+    def test_burst_gives_up_when_1321_persists(self):
+        s = BurstServer(book_delay=0.01)
+
+        async def ticket_info(bdate, puid, tc):                        # ticket-info 200 nhưng không cấp quyền book
+            s._rec(f"ticket-info {puid}")
+        res0 = None
+        orig_ti = s.ticket_info
+        state = {"n": 0}
+
+        async def ti(bdate, puid, tc):
+            state["n"] += 1
+            if state["n"] <= 2:                                        # 2 lệnh ticket-info đầu (MIK, Tonkin) bình thường
+                return await orig_ti(bdate, puid, tc)
+            return await ticket_info(bdate, puid, tc)
+        s.ticket_info = ti
+        s.drop_gate_at = 0.2
+        res, _ = shoot_retry(s, max_books=5000, until=5.0, burst=100, fast_until=9.0)
+        self.assertFalse(res.success)
+        self.assertIn("vẫn 1321 sau 3 lần ticket-info lại", res.message)
+
+    def test_burst_off_keeps_the_016_rhythm(self):
+        s = RetryServer(book_codes=[930, 930])
+        res, _ = shoot_retry(s, burst=0.0)
+        self.assertTrue(res.success)
+        self.assertEqual(len(s.books()), 3)
+
+
 class RunOneBookNowWiringTests(unittest.IsolatedAsyncioTestCase):
     async def test_gate_deadline_from_config(self):
         seen = {}
@@ -1001,8 +1157,8 @@ class RunOneBookNowWiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen["book_at_s"], 0.0)
         self.assertIsNone(seen["refresh_at_s"])
         self.assertEqual(seen["gate_deadline_s"], 20.0)
-        self.assertEqual((seen["max_books"], seen["retry_until_s"], seen["fast_rebooks"], seen["fast_until_s"]),
-                         (120, 180.0, 0, 0.0))   # #016; trần 30 hết ở ~T+45 (review 14/12) -> 120
+        self.assertEqual((seen["max_books"], seen["retry_until_s"], seen["fast_rebooks"], seen["fast_until_s"],
+                          seen["burst_rate"]), (120, 180.0, 0, 0.0, 0.0))   # #016; trần 30 hết ở ~T+45 (review 14/12) -> 120
 
 
 if __name__ == "__main__":

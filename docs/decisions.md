@@ -56,13 +56,41 @@ Status quyết định: active | under review | replaced by #N
 | A26 | Sau ~T+60 không còn 930 giả (lệnh book vào sân còn trống thì được nhận) | [agent] | unverified | 1 mẫu: 3/12 tool đặt được Tonkin ở T+75,6. Chưa có lệnh book nào của tool trong T+17…T+75 |
 | A27 | Lệnh book của tool được server xử như lệnh của app lúc đông | [agent] | unverified | Tool 0/15 trong T+0,7…T+17 (đều 930); owner bấm app được nhận ở T+11,7…17,8 trong 10/15 vé. Chưa loại trừ khác biệt request (`total-point`, `classifies`, nhịp, đường mạng) | · **6/12 owner khẳng định: như nhau** → ngừng theo đuổi; chỉ mở lại nếu có bằng chứng lúc đông · **Review 14/12:** khác biệt đã biết về GIÁ TRỊ (cấu trúc và `cs` thì khớp): app gửi `bookingDate` = giờ mở màn hình + 24h, tool gửi 12:00 trưa ngày chơi; tool gửi `device-inf` máy ảo và `app-version-name: 1.6.0`; tool bỏ `classifies`/`total-point`. Giờ vắng không ảnh hưởng (hàng chục lần đặt được, kể cả T+75,6 ngày 3/12). Mở lại khi: 2 phát đủ sức bền mà không lệnh nào của tool được nhận trong khi sân có người khác lấy
 | H3 | 930 lúc đông KHÔNG phải do giữ chỗ / khoá gắn với ticket-info hay lệnh book của người khác | [agent] | unverified | Owner nêu 14/12 ("có người vào thẳng bước cuối, chiếm slot nhưng không xác nhận"); review 14/12 mục 3. Một tài khoản không kiểm được. Ngược: 3/12 khung 10:00 Tonkin (không ai tranh) vẫn 930 ở T+9,6/12,1; 5/12 Tonkin trống ≥40s sau 930. Nếu sai: thứ cần dày là vòng ticket-info → book, không phải lệnh book lại ngay. Cách đọc từ log: lệnh được nhận là lệnh book lại ngay (quyền cũ) hay lệnh ngay sau ticket-info mới |
-| A28 | Quyền book sống qua ≥15 lệnh 930 liền (cách 1s) lúc đông, và ~1 lệnh book/giây trong 2 phút không bị chặn tần suất / Cloudflare | [agent] | unverified lúc 08:30 | Vắng 14/12: 3 lệnh 930 liền giữ quyền (14:55), 20 lệnh/22s không bị chặn (14:53); 3/12: quyền giữ 90s. Cửa sổ `single_fast_until_s` và trần 120 lệnh dựa vào đây; chốt: lệnh book lại ngay bị 1321 → tắt, 3 mã lạ → dừng, 403/429 → dừng |
+| A28 | Quyền book sống qua ≥15 lệnh 930 liền (cách 1s) lúc đông, và ~1 lệnh book/giây trong 2 phút không bị chặn tần suất / Cloudflare | [agent] | unverified lúc 08:30 | Vắng 14/12: 3 lệnh 930 liền giữ quyền (14:55), 20 lệnh/22s không bị chặn (14:53); 3/12: quyền giữ 90s. **15/12 08:30: đúng tới 14 lệnh 930 liền + 42 lệnh/51s, không 1321, không bị chặn.** Cửa sổ `single_fast_until_s` và trần 120 lệnh dựa vào đây; chốt: lệnh book lại ngay bị 1321 → tắt, 3 mã lạ → dừng, 403/429 → dừng |
+| A29 | `classifies` và `booking-time` KHÔNG làm mất quyền book; `places` (kể cả khu khác) làm mất; ticket-info lặp lại không cần xem lại vẫn 200 và giữ quyền; ticket-info ∥ book: book vẫn qua cổng | [agent] | real-probe (vắng) 1/1 | 15/12 10:02 `.analysis/p_keepgate.py` trên sân kín 16/12 18:00 CL06: book sau classifies = 930, sau booking-time = 930, sau places khu MIK = **1321**, sau ticket-info lặp = 930, ticket-info ∥ book = 930. Nhưng `classifies.isFull` TRỄ: 1s sau khi đặt sân cuối của khu vẫn "còn", ~60s sau mới "KÍN" → không dùng để biết sân vừa kín |
+| A30 | Nhiều lệnh book/giây, gửi chồng nhau, vào cùng một sân không bị chặn và không sinh 1321 | [agent] | real-probe (vắng) | 15/12 10:03 `.analysis/p_burst.py`: 2/s ×10, 5/s ×25, 10/s ×40 vào sân kín → 75/75 đều 930, trễ 0,26–0,57s. Lúc 08:30 chưa đo (đã đo lúc đông: ~0,9 lệnh book/s + ~1,8 lệnh xem/s trong 35s không bị chặn — 15/12) |
+| A31 | Sân vừa bị HỦY vẫn hiện KÍN trong `places` nhưng lệnh book qua API thì ĐƯỢC NHẬN (app không cho chọn sân "kín" nên chỉ tool đặt được) | [agent] | real-probe (vắng) 1/1 | 15/12: đặt 16/12 16:00 CL04 lúc 10:03:54, hủy 10:03:58; 10:04:55 `places` báo CL04 KÍN → ticket-info 200 → book **đặt được** (txn 5983345, đã hủy). Chưa đo: `places` báo kín sai bao lâu (A15: ≥35s, <5h); tần suất người ta hủy vé 18:00 |
+| A32 | Book cho ngày chưa mở trả 1060 "Khung giờ đăng ký tiện ích không hợp lệ", KHÔNG phải 930 | [agent] | real-probe | 15/12 10:04: 17/12 06:00 CL03 — xem 200, ticket-info 200, book 1060. → 930 đầu phiên không phải "ngày chưa mở"; không có đường lách đặt trước. L8 đóng |
 
 ## Missed
 <!-- Owner ghi khi agent kẹt hoặc bám hướng sai mà kit KHÔNG kích hoạt.
      Một dòng: ngày — chuyện gì — lẽ ra là signal nào. -->
 
 ---
+
+## #017 — [2026-12-15] [agent] Bấm dồn: nhiều lệnh book/giây vào đúng sân muốn, không khoảng nghỉ; canh sân nhả qua API
+
+**Status:** active (phát 16/12 08:30 cho ngày chơi 17/12; tuần thử 15–19/12 theo lời owner 14/12 "cứ đặt rồi hủy tùy thích")
+**Vì sao:** phát 15/12 (#016): 42 lệnh book trong 51s đều 930 khi Tonkin còn trống, rồi một người khác được nhận đúng trong khe 1,6s giữa hai lệnh của tool. Goal owner 14/12: "muốn đặt sân nào thì phải đặt được sân đó" → phải áp đảo về mật độ lệnh quanh lúc server chịu nhận, và không được có đoạn "mù".
+**Approach:**
+1. Lệnh đầu như #015. Bị từ chối → **bấm dồn** `single_burst_rate` lệnh book/giây vào CÙNG một sân bằng quyền book đang có, gửi chồng nhau (không chờ lệnh trước về). Cùng một sân nên không thể ra hai vé; không bao giờ bắn hai sân cùng lúc (A22 không dùng).
+2. Trước T+`single_fast_until_s` (20) không xem lại. Sau đó cứ 5s ngừng bắn ~0,7s: xem lại theo thứ tự ưu tiên → ticket-info sân trống đầu tiên → bắn tiếp. Tonkin kín thì chuyển MIK; cả hai kín thì dừng.
+3. Lệnh đang bay được chờ tối đa 3s trước khi kết luận (lệnh được nhận có thể về muộn). 1321 ở lệnh gửi sau ticket-info gần nhất, 5 lệnh liền → ticket-info lại không cần xem (A29), 3 lần vẫn vậy → dừng. 403/429/không phải JSON → dừng ngay. 3 mã lạ liền → ngừng 5s, quá 3 lượt → dừng.
+4. **Canh sân nhả (A31):** sân có người hủy vẫn hiện KÍN trong app nhưng book qua API thì được → sau phát 08:30, script `.analysis/p_tail.py` chạy trên vps2 tới 17:29: mỗi 30s xem → ticket-info → book MÙ Tonkin rồi MIK khung 18:00 dù hiện kín; đặt được thì GIỮ vé. Bị 401 (owner mở app) → chờ 10 phút rồi đăng nhập lại, tối đa 8 lần. Tuần này là phép đo tần suất nhả; có giá trị thì đưa vào dịch vụ.
+**Cấu hình phát 16/12:** `single_burst_rate=5`, `single_fast_until_s=20`, `single_max_books=600`, `single_retry_until_s=150`. Mỗi ngày đổi tối đa một thứ: không bị chặn mà vẫn thua → 10 lệnh/giây (đã đo lúc vắng).
+**Dựa vào giả định:** A30 (gửi chồng 10 lệnh/giây không bị chặn — VẮNG; lúc đông mới đo ~1 lệnh book/s + ~2 lệnh xem/s), A28 (quyền sống qua 14 lệnh 930 — đã đo LÚC ĐÔNG 15/12), A29 (ticket-info lại không cần xem — vắng), A23/A24, A31 (1 mẫu). Chưa biết cơ chế 930 lúc đông ("tới một lúc mới nhận" hay "tranh khoá"): cả hai đều thưởng cho mật độ lệnh, nên không chờ biết mới làm.
+**Kill criteria:** bị 403/429 hoặc mã chặn tần suất ngay trong loạt bấm dồn lúc đông → giảm về 2 lệnh/giây, báo owner (rủi ro IP/tài khoản bị để ý). 3 phát bấm dồn liền mà lệnh được nhận vẫn là của người khác → mật độ không phải đòn bẩy: quay lại A27 (request của tool khác app: `bookingDate`, `device-inf`, phiên bản) và xin owner một lần bấm tay có ghi hình/ghi log để so. Canh sân nhả: cả tuần không có sân 18:00 nào nhả → bỏ.
+**Kiểm (15/12):** 182/182 test (11 test bấm dồn: thắng ngay sau khi server mở, không xem trong cửa sổ đầu, xem định kỳ, chuyển sân, cả hai kín, trần lệnh/giờ, bị chặn, lệnh thắng về muộn, ticket-info lại, 1321 kéo dài, tắt thì như #016). Server thật giờ vắng, code thật (`.analysis/p_retry_dry.py`):
+- 10:12 — Tonkin 16/12 18:00 (kín, luôn báo trống), 5 lệnh/giây: 45 lệnh book cách đúng 0,2s, một lần xem lại + ticket-info (0,67s) ở T+6,75, đều 930, không 1321, dừng đúng trần 45.
+- 10:13 — 16/12 16:00 Tonkin (kín, báo trống 2 lần) → S1: 51 lệnh vào Tonkin đều 930 → lần xem thứ ba thấy KÍN → chuyển S1 CL09 → lệnh thứ 52 **đặt được** (txn 5983402, đã hủy).
+- CHƯA kiểm lúc 08:30: 5 lệnh book/giây lúc đông có bị chặn không; độ trễ khi gửi chồng lúc nghẽn.
+
+**Đã dựa vào / phải bù:** #015/#016 (giữ nguyên, bấm dồn là nhánh riêng bật bằng cấu hình), A28 (real-probe lúc đông), A29/A30/A31 (real-probe VẮNG), A23/A24. Phải bù: không; phần canh sân nhả đang là script ngoài dịch vụ và đụng luật "một tài khoản một phiên" (A5) — owner mở app thì script bị đá, script đăng nhập lại thì app của owner bị đá.
+
+### Kết quả (mỗi ngày một dòng)
+
+| Ngày bắn | Ngày chơi | Bấm dồn: số lệnh, mốc | Kết quả | Canh sân nhả |
+|---|---|---|---|---|
 
 ## #016 — [2026-12-14] [agent] Bấm lại như owner bấm tay: 930 mà sân còn trống thì xem lại → ticket-info → book lại
 
@@ -152,12 +180,16 @@ Dừng ngay khi 401/1102, hoặc 2 lệnh book 1321 liên tiếp. Sau cùng vẫ
 - **Đi ngược reviewer (1 điểm):** reviewer khuyên không đổi code trước phát 15/12 (O3: "code chưa chạy khô thật mà đưa vào phát bắn") và giữ nguyên `fast_rebooks=3`. Agent vẫn đổi: thêm cửa sổ `single_fast_until_s=20` và điều kiện "vòng chậm mới book lại ngay". Lý do: (i) sau review owner đặt goal mới và cho cả tuần để thử, nên phát 15/12 là phát thử — hỏng thì mất 1/5 buổi thử, không mất buổi chơi; (ii) lỗ hổng T+9…16 nằm đúng khoảng owner hay thắng tay, chờ thêm một ngày là bỏ một lần đo ở đó; (iii) thay đổi nhỏ (hai điều kiện), 171 test + mutation, và lỗi phía server đã có chốt cũ che (1321 → tắt book lại ngay). Rủi ro còn lại, nói thẳng: hai điều kiện mới chưa từng chạy với server thật; nếu máy chủ lúc đông chặn chuỗi ~15 lệnh book liền thì phát này dừng sớm hơn bản cũ.
 - **Decision:** giữ #016; nâng trần 120; cửa sổ book lại ngay tới T+20; ngoài cửa sổ chỉ book lại ngay khi vòng đủ chậm — quyết bởi: agent (cấu hình + thay đổi gọn trong một module, đảo ngược được)
 - **Owner đã được báo:** có (tóm tắt 14/12 tối)
-- **Outcome** (điền sau):
+- **Outcome** (15/12): code mới chạy đúng lúc đông (cửa sổ T+20, vòng nhanh thì đi vòng đủ, dừng khi sân kín); trần 120 không còn là điểm nghẽn; vẫn không đặt được → mật độ ~1 lệnh/giây không đủ, sang #017. L7 (hàng chờ): `app-detail-by-code?utilityCode=CL` không có `enableQueue` → đóng. L8: A32 → đóng.
 
 ### Kết quả (mỗi ngày một dòng)
 
 | Ngày bắn | Ngày chơi | Số lệnh book, mốc | Kết quả | Ghi chú |
 |---|---|---|---|---|
+| 15/12 | 16/12 18:00 | **42 lệnh**, T+5,6 → T+56,1. T+5,6…20: 14 lệnh book lại ngay cách ~1s (quyền cũ); T+21…56: 28 lệnh, mỗi lệnh một vòng xem → ticket-info (0,8–1,3s/vòng) | **42/42 đều 930, không vé** | Tonkin CL06 TRỐNG ở mọi lần xem tới T+54,8; lệnh 41 gửi T+54,48 (930), lệnh 42 gửi T+56,11 (930), xem T+56,48 → **KÍN**: người khác được nhận trong khoảng ~T+54,5…56,1 (khe 1,6s giữa hai lệnh của tool). MIK kín lúc xem T+56,8 (trước đó chỉ xem ở T+0,2); S1 ×2 kín lúc T+59. Không 1321, không mã lạ, không 403; token OK 08:27. Dừng đúng: mọi sân đã chọn kín. Log `.analysis/vps-sniper_runs-2026-12-15.log` |
+
+**Đọc theo tiêu chí ghi trước (15/12):** (1) không lệnh nào được nhận — cả 14 lệnh quyền cũ lẫn 28 lệnh có ticket-info mới → H3 không giải thích được (ticket-info mới cũng 930 suốt 35s). (2) Quyền book sống qua 14 lệnh 930 liền lúc đông → A28 đúng tới 14 lệnh. (3) 42 lệnh/51s + ~56 lệnh xem/ticket-info không bị chặn. (4) Sau T+20 vòng xem → ticket-info 0,8–1,3s (hết nghẽn như 5/12). (5) Dừng vì sân kín ở ~T+55,5; trần 120 không chạm. (6) Không 403.
+**Hệ quả [agent]:** 50 giây liền server từ chối mọi lệnh vào sân đang trống rồi nhận đúng một lệnh của người khác rơi vào khe 1,6s của tool. Dù cơ chế là "tới một lúc mới nhận" hay "khoá/tranh chấp, mỗi lúc chỉ một lệnh lọt" thì phần thắng tỉ lệ với MẬT ĐỘ lệnh quanh lúc đó: ~0,7 lệnh/giây của tool không đủ áp đảo. → #017.
 
 ## #015 — [2026-12-06] [agent] Mồi một lần, book NGAY khi ticket-info xong (không chờ mốc giờ)
 

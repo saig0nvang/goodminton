@@ -767,7 +767,8 @@ async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
                         max_books=cfg.sniper.single_max_books,
                         retry_until_s=cfg.sniper.single_retry_until_s,
                         fast_rebooks=cfg.sniper.single_fast_rebooks,
-                        fast_until_s=cfg.sniper.single_fast_until_s)
+                        fast_until_s=cfg.sniper.single_fast_until_s,
+                        burst_rate=cfg.sniper.single_burst_rate)
                 # attempt tự resolve + đặt ngay tại T-0 (retry xuyên lỗi 1059 tới khi API mở).
                 return make_resolve_book_attempt(catalog, booking, target, log=log,
                                                  book_budget=cfg.sniper.book_budget)
@@ -782,6 +783,8 @@ async def _run_one(cfg: AppConfig, target: Target, left: int = 1) -> None:
                        f", book lúc T+{cfg.sniper.single_book_at_s:.1f}s")
                     + (f"; bị báo hết chỗ mà sân còn trống thì xem lại → ticket-info → book lại, tối đa "
                        f"{cfg.sniper.single_max_books} lệnh book, tới T+{cfg.sniper.single_retry_until_s:.0f}s"
+                       + (f"; BẤM DỒN {cfg.sniper.single_burst_rate:g} lệnh book/giây"
+                          if cfg.sniper.single_burst_rate > 0 else "")
                        + (f", mỗi lần 930 book lại ngay {cfg.sniper.single_fast_rebooks} lần trước khi xem lại"
                           + (f" (trước T+{cfg.sniper.single_fast_until_s:.0f}s: chỉ book lại ngay, không xem lại)"
                              if cfg.sniper.single_fast_until_s > 0 else "")
