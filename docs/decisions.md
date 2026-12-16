@@ -70,7 +70,7 @@ Status quyết định: active | under review | replaced by #N
 
 ## #017 — [2026-12-15] [agent] Bấm dồn: nhiều lệnh book/giây vào đúng sân muốn, không khoảng nghỉ; canh sân nhả qua API
 
-**Status:** active (phát 16/12 08:30 cho ngày chơi 17/12; tuần thử 15–19/12 theo lời owner 14/12 "cứ đặt rồi hủy tùy thích")
+**Status:** active (phát 16/12 08:30 **đặt được** MIK 17/12 18:00; đã hẹn phát 17/12 08:30 cho ngày chơi 18/12, cùng cấu hình; tuần thử 15–19/12 theo lời owner 14/12 "cứ đặt rồi hủy tùy thích")
 **Vì sao:** phát 15/12 (#016): 42 lệnh book trong 51s đều 930 khi Tonkin còn trống, rồi một người khác được nhận đúng trong khe 1,6s giữa hai lệnh của tool. Goal owner 14/12: "muốn đặt sân nào thì phải đặt được sân đó" → phải áp đảo về mật độ lệnh quanh lúc server chịu nhận, và không được có đoạn "mù".
 **Approach:**
 1. Lệnh đầu như #015. Bị từ chối → **bấm dồn** `single_burst_rate` lệnh book/giây vào CÙNG một sân bằng quyền book đang có, gửi chồng nhau (không chờ lệnh trước về). Cùng một sân nên không thể ra hai vé; không bao giờ bắn hai sân cùng lúc (A22 không dùng).
@@ -92,6 +92,9 @@ Status quyết định: active | under review | replaced by #N
 
 | Ngày bắn | Ngày chơi | Bấm dồn: số lệnh, mốc | Kết quả | Canh sân nhả |
 |---|---|---|---|---|
+| 16/12 | 17/12 18:00 | Lệnh đầu Tonkin CL06 T+3,94 (930) → bấm dồn CL06 T+4,46…20 (79 lệnh, ~5/giây, đều 930) → xem T+20,1: CL06 **KÍN**, MIK CL05 trống → bấm dồn CL05 T+21,4…60 (xem lại 6 lần, CL05 luôn trống). **248 lệnh, 243 lệnh 930**, không 1321, không 403/429, không mã lạ; đa số trả về sau 0,3–0,5s | **ĐẶT ĐƯỢC MIK CL05 18:00–20:00 ngày 17/12, txn 5992264, GIỮ.** Lệnh thắng là lệnh 238, gửi T+58,48, về T+60,50 (chậm 2s, các lệnh quanh đó ~0,35s) | Không cần (đã trúng). Script `p_tail.py` ngày 15/12 (cho ngày chơi 16/12): 101+ vòng tới 17:29, Tonkin CL06 và MIK CL05 luôn KÍN, book mù đều 930 → không sân nào nhả. Log `.analysis/tail-2026-12-15.log`, `.analysis/vps-sniper_runs-2026-12-16.log` |
+
+**Nhận xét [agent] 16/12 (chưa kiểm, 2 mẫu):** hai ngày liền, lệnh được nhận rơi vào khoảng T+54…60 trong khi sân hiện trống suốt từ T+0 và mọi lệnh trước đó đều 930 (15/12: người khác, Tonkin, ~T+54,5…56,1; 16/12: tool, MIK, T+58,5). Có thể server chỉ bắt đầu nhận một sân sau một quãng cố định, hoặc có lệnh giữ chỗ của người khác hết hạn ở đó. Tonkin 16/12 thì kín trước T+20, nên đây không phải luật cho mọi sân. Chưa đổi gì vì nhận xét này; phát 17/12 giữ nguyên cấu hình (thắng → không đổi) để xem lặp lại không. Kill criteria "3 phát liền thua người khác" reset về 0.
 
 ## #016 — [2026-12-14] [agent] Bấm lại như owner bấm tay: 930 mà sân còn trống thì xem lại → ticket-info → book lại
 
