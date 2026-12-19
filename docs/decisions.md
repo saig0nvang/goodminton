@@ -70,6 +70,8 @@ Status quyết định: active | under review | replaced by #N
 
 ## #017 — [2026-12-15] [agent] Bấm dồn: nhiều lệnh book/giây vào đúng sân muốn, không khoảng nghỉ; canh sân nhả qua API
 
+- [owner] 2026-12-19 ~07:44: "đổi sang ưu tiên mik trước tonkin" (thay thứ tự "Tonkin trước, MIK sau" của 4/12). Áp dụng từ phát 19/12 08:30 (ngày chơi 20/12): `area_names=["MIK","Tonkin"]`, cấu hình khác giữ nguyên; hẹn lại 07:48.
+
 **Status:** active (phát 16/12 **đặt được** MIK 17/12 18:00; phát 17/12 và 18/12 **đặt được Tonkin** 18/12 và 19/12 18:00; đã hẹn phát 19/12 08:30 cho ngày chơi 20/12, cùng cấu hình; tuần thử 15–19/12 theo lời owner 14/12 "cứ đặt rồi hủy tùy thích")
 **Vì sao:** phát 15/12 (#016): 42 lệnh book trong 51s đều 930 khi Tonkin còn trống, rồi một người khác được nhận đúng trong khe 1,6s giữa hai lệnh của tool. Goal owner 14/12: "muốn đặt sân nào thì phải đặt được sân đó" → phải áp đảo về mật độ lệnh quanh lúc server chịu nhận, và không được có đoạn "mù".
 **Approach:**
